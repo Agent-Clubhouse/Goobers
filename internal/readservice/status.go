@@ -19,7 +19,10 @@ import (
 	"github.com/goobers/goobers/providers"
 )
 
-const providerQuotaResumePrefix = localscheduler.ReasonProviderQuota + ": resumes at "
+const (
+	providerQuotaResumePrefix   = localscheduler.ReasonProviderQuota + ": resumes at "
+	firstPRJournalFallbackLimit = 50
+)
 
 // StatusReader is the shared read boundary used by local status adapters.
 type StatusReader interface {
@@ -720,9 +723,8 @@ func reconcileProviderClaimMarker(run *RunSummary, markerPresent bool, now time.
 }
 
 // TimeToFirstPR merges the retained lifetime milestone with the successful-init
-// instance event and every live ref.touched event. Scanning all retained
-// journals keeps the metric fail-closed on incomplete history while the
-// milestone survives retention.
+// instance event. Small histories can reconstruct a missing PR milestone;
+// larger histories remain unavailable rather than scanning without a bound.
 func (s *Local) TimeToFirstPR(ctx context.Context) (telemetry.TimeToFirstPRMetric, error) {
 	initCompletedAt, firstPROpenAt, err := s.timeToFirstPRMilestones(ctx)
 	if err != nil {
@@ -749,12 +751,19 @@ func (s *Local) TimeToFirstPR(ctx context.Context) (telemetry.TimeToFirstPRMetri
 	// becomes known (resumeInterruptedRunsWithRunners's own doc comment), so
 	// a later-starting run can only ever find a LATER open event, never an
 	// earlier one — the milestone this loop looks for is monotonic once set.
-	if !firstPROpenAt.IsZero() {
+	// Without an init anchor, no historical PR can establish a valid interval.
+	if initCompletedAt.IsZero() || !firstPROpenAt.IsZero() {
 		return telemetry.NewTimeToFirstPRMetric(initCompletedAt, firstPROpenAt), nil
 	}
 	runIDs, err := s.RunIDs(ctx)
 	if err != nil {
 		return telemetry.TimeToFirstPRMetric{}, err
+	}
+	if len(runIDs) > firstPRJournalFallbackLimit {
+		return telemetry.TimeToFirstPRMetric{}, fmt.Errorf(
+			"%w: first PR milestone is not recorded; historical fallback is limited to %d runs",
+			ErrUnavailable, firstPRJournalFallbackLimit,
+		)
 	}
 	firstPROpenAt, err = s.earliestPROpen(ctx, runIDs, initCompletedAt)
 	if err != nil {

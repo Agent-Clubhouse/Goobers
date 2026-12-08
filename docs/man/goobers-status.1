@@ -6,7 +6,7 @@ goobers status \- validate config, show warnings, list runs, report daemon healt
 \fBgoobers status\fR [\fIoptions\fR]
 .SH DESCRIPTION
 .nf
-Usage: goobers status [--api=<url>] [--daemon | --agents | --runs-only | --json] [--all] [--phase=<phase>[,<phase>...]] [--workflow=<name>] [--gaggle=<name>] [--limit=N] [--watch [--interval=2s]] [path]
+Usage: goobers status [--api=<url>] [--daemon | --agents | --runs-only] [--json] [--all] [--phase=<phase>[,<phase>...]] [--workflow=<name>] [--gaggle=<name>] [--limit=N] [--watch [--interval=2s]] [path]
 
 Validate active config, show warnings, and list runs under an instance's
 runs/ directory with their current phase, newest first (default path ".").
@@ -32,6 +32,12 @@ because the target branch itself fails CI, all released by one repair to that br
 goobers status --daemon and the live Instance API warn when best-effort instance-journal appends were dropped;
 the process-lifetime count resets on restart because a failed journal cannot persist itself.
 With --daemon, report daemon health, identity, and effective behavior settings instead.
+--daemon --json emits only verified local root identity and daemon state, without
+historical reporting or provider calls. Exit 0 means inspection succeeded, including
+a stopped or unhealthy-but-running daemon; consumers must inspect root.daemonState.
+Unverifiable ownership or root identity exits 1 with structured state; invalid
+arguments, missing roots, and output errors exit 2. Human --daemon behavior is unchanged.
+This probe does not enumerate unfinished runs; maintenance must check retained work separately.
 With --agents, list only the agentic stages in flight right now, by role and run id.
 The --agents answer comes from the runner's own journals, never from a process table,
 so it can never match the process asking (no `ps | grep` self-match), and it drops the

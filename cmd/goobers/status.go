@@ -755,8 +755,8 @@ func statusOptionalBool(value *bool) bool {
 	return value != nil && *value
 }
 
-func statusDaemonFlagConflict(jsonOutput bool, phase, workflow, gaggle string, limitSet, watch, agents, all bool) bool {
-	return jsonOutput || phase != "" || workflow != "" || gaggle != "" || limitSet || watch || agents || all
+func statusDaemonFlagConflict(phase, workflow, gaggle string, limitSet, watch, agents, all bool) bool {
+	return phase != "" || workflow != "" || gaggle != "" || limitSet || watch || agents || all
 }
 
 func statusAgentsFlagConflict(phase string, limitSet, watch, all bool) bool {
@@ -1166,7 +1166,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 // runRunTable help: `status` supports --daemon/--watch and reports the extra
 // workflow/PR lines, while `runs list` is the flag-reduced alias. runRunTable
 // selects between them via helpUsage(stderr, command) (#1095).
-const statusHelp = "Usage: goobers status [--api=<url>] [--daemon | --agents | --runs-only | --json] [--all] [--phase=<phase>[,<phase>...]] [--workflow=<name>] [--gaggle=<name>] [--limit=N] [--watch [--interval=2s]] [path]\n\n" +
+const statusHelp = "Usage: goobers status [--api=<url>] [--daemon | --agents | --runs-only] [--json] [--all] [--phase=<phase>[,<phase>...]] [--workflow=<name>] [--gaggle=<name>] [--limit=N] [--watch [--interval=2s]] [path]\n\n" +
 	"Validate active config, show warnings, and list runs under an instance's\n" +
 	"runs/ directory with their current phase, newest first (default path \".\").\n" +
 	"Normal and daemon status identify the root path, durable instance ID, and owning PID,\n" +
@@ -1191,6 +1191,12 @@ const statusHelp = "Usage: goobers status [--api=<url>] [--daemon | --agents | -
 	"goobers status --daemon and the live Instance API warn when best-effort instance-journal appends were dropped;\n" +
 	"the process-lifetime count resets on restart because a failed journal cannot persist itself.\n" +
 	"With --daemon, report daemon health, identity, and effective behavior settings instead.\n" +
+	"--daemon --json emits only verified local root identity and daemon state, without\n" +
+	"historical reporting or provider calls. Exit 0 means inspection succeeded, including\n" +
+	"a stopped or unhealthy-but-running daemon; consumers must inspect root.daemonState.\n" +
+	"Unverifiable ownership or root identity exits 1 with structured state; invalid\n" +
+	"arguments, missing roots, and output errors exit 2. Human --daemon behavior is unchanged.\n" +
+	"This probe does not enumerate unfinished runs; maintenance must check retained work separately.\n" +
 	"With --agents, list only the agentic stages in flight right now, by role and run id.\n" +
 	"The --agents answer comes from the runner's own journals, never from a process table,\n" +
 	"so it can never match the process asking (no `ps | grep` self-match), and it drops the\n" +
@@ -1269,7 +1275,7 @@ func (f statusModeFlags) validate() (runsOnlyMode, agentsMode bool, err error) {
 	if runsOnlyMode && (*f.daemon || *f.agents || *f.watch || f.showAllWorkflows) {
 		return false, false, errors.New("--runs-only cannot be combined with --all, --daemon, --agents, or --watch")
 	}
-	if f.supportsWatch && *f.daemon && statusDaemonFlagConflict(f.jsonOutput, f.phaseFilter, f.workflowFilter, f.gaggleFilter, f.limitSet, *f.watch, *f.agents, f.showAllWorkflows) {
+	if f.supportsWatch && *f.daemon && statusDaemonFlagConflict(f.phaseFilter, f.workflowFilter, f.gaggleFilter, f.limitSet, *f.watch, *f.agents, f.showAllWorkflows) {
 		return false, false, errors.New("--daemon cannot be combined with run-listing flags")
 	}
 	agentsMode = f.supportsWatch && *f.agents
@@ -1358,6 +1364,9 @@ func runRunTable(args []string, stdout, stderr io.Writer, command string) int {
 		return 2
 	}
 	if supportsWatch && *daemon {
+		if *jsonOutput {
+			return reportDaemonStatusJSON(l, time.Now(), stdout, stderr)
+		}
 		return reportDaemonStatus(l, time.Now(), stdout, stderr)
 	}
 
