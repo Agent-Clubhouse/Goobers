@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,5 +146,49 @@ func TestStatusDaemonJSONRejectsRunListingFlags(t *testing.T) {
 				t.Fatalf("incompatible flag accepted: code=%d stderr=%q", code, stderr)
 			}
 		})
+	}
+}
+
+func TestStatusDaemonJSONRejectsHistoricalOrUnverifiableLifecycle(t *testing.T) {
+	for _, historical := range []bool{false, true} {
+		name := "invalid-marker"
+		if historical {
+			name = "decommissioned"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := initScheduledDemo(t)
+			if historical {
+				if _, err := instance.DecommissionRoot(context.Background(), root, "migrated", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(filepath.Join(root, instance.RootDecommissionFileName), []byte("invalid"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, stdout, stderr := runArgs(t, "status", "--daemon", "--json", root)
+			var output struct {
+				Root statusRootIdentity `json:"root"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &output); err != nil {
+				t.Fatal(err)
+			}
+			if code != 1 || stderr == "" {
+				t.Fatalf("unsafe lifecycle accepted: code=%d output=%+v stderr=%q", code, output, stderr)
+			}
+			if historical && output.Root.DecommissionedAt == nil {
+				t.Fatalf("missing historical-root evidence: %+v", output.Root)
+			}
+			if !historical && output.Root.LifecycleProblem == "" {
+				t.Fatalf("missing lifecycle failure evidence: %+v", output.Root)
+			}
+		})
+	}
+}
+
+func TestStatusDaemonJSONReportsOutputFailure(t *testing.T) {
+	root := initScheduledDemo(t)
+	var stderr bytes.Buffer
+	code := runStatus([]string{"--daemon", "--json", root}, brokenRootBannerWriter{}, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "encode daemon status") {
+		t.Fatalf("output failure not reported: code=%d stderr=%q", code, stderr.String())
 	}
 }
