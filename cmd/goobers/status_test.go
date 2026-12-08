@@ -2744,7 +2744,7 @@ func TestStatusDaemonDoesNotMistakeStaleIdentityForManualHolder(t *testing.T) {
 
 func TestStatusDaemonRejectsRunListingFlags(t *testing.T) {
 	root := initDemo(t)
-	code, _, stderr := runArgs(t, "status", "--daemon", "--json", root)
+	code, _, stderr := runArgs(t, "status", "--daemon", "--limit=1", root)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}

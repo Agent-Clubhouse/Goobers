@@ -2019,6 +2019,7 @@ func TestTimeToFirstPRTrustsPersistedMilestoneWithoutScanningJournals(t *testing
 func TestTimeToFirstPRFailsClosedOnUnreadableJournal(t *testing.T) {
 	service, layout, machine := fixtureService(t)
 	startedAt := time.Date(2026, 7, 17, 8, 0, 0, 0, time.UTC)
+	writeInitCompleted(t, layout, startedAt)
 	healthy, clock := createFixtureRun(
 		t, layout, machine, "healthy-run", "implementation", "goobers",
 		startedAt, journal.Trigger{Kind: journal.TriggerManual}, false,
