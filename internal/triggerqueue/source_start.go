@@ -139,15 +139,11 @@ func validateSourceBatch(b SourceBatch, now time.Time) error {
 	}
 	return nil
 }
+
+const schedulerActor = "scheduler"
+
 func prepareSourceBatch(ctx context.Context, tx *sql.Tx, b SourceBatch, now time.Time) error {
-	// Source receipts have the same documented replay horizon as ordinary keys.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM source_start_receipts WHERE accepted_ns<? AND NOT EXISTS (SELECT 1 FROM json_each(acceptance_ids) ids JOIN triggers t ON t.id=ids.value WHERE t.finished_ns IS NULL)`, now.Add(-ReplayRetention).UnixNano()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM triggers WHERE finished_ns IS NOT NULL AND finished_ns<?`, now.Add(-ReplayRetention).UnixNano()); err != nil {
-		return err
-	}
-	if err := triggerSlotCapacity(ctx, tx, len(b.Starts)+1); err != nil {
+	if err := ensureTriggerSlotCapacity(ctx, tx, len(b.Starts)+1, now); err != nil {
 		return err
 	}
 	size := len(b.Key) + len(b.Actor) + len(b.Fingerprint) + 4096
@@ -161,10 +157,78 @@ func sourceRecipientKey(key string, ordinal int) string {
 	return "source-start:" + hex.EncodeToString(digest[:])
 }
 
+func pruneExpiredHistory(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if now.IsZero() {
+		return nil
+	}
+	replayCutoff := now.Add(-ReplayRetention).UnixNano()
+	schedulerCutoff := now.Add(-SchedulerReplayRetention).UnixNano()
+	// Source receipts keep ReplayRetention for external actors, while settled
+	// internal scheduler history uses SchedulerReplayRetention.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM source_start_receipts WHERE (accepted_ns<? OR (actor=? AND accepted_ns<?)) AND NOT EXISTS (SELECT 1 FROM json_each(acceptance_ids) ids JOIN triggers t ON t.id=ids.value WHERE t.finished_ns IS NULL)`, replayCutoff, schedulerActor, schedulerCutoff); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM triggers WHERE finished_ns IS NOT NULL AND (finished_ns<? OR (actor=? AND finished_ns<?))`, replayCutoff, schedulerActor, schedulerCutoff); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureTriggerSlotCapacity(ctx context.Context, tx *sql.Tx, additional int, now time.Time) error {
+	if !now.IsZero() {
+		if err := pruneExpiredHistory(ctx, tx, now); err != nil {
+			return err
+		}
+	}
+	if additional < 0 {
+		return ErrFull
+	}
+	count, err := triggerSlotCount(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if count <= MaxRecords-additional {
+		return nil
+	}
+	// Under capacity pressure, reclaim oldest settled internal scheduler history
+	// first while never evicting live custody, child-pinned starts, or external actors.
+	deficit := count - (MaxRecords - additional)
+	res, err := tx.ExecContext(ctx, `DELETE FROM source_start_receipts WHERE source_key IN (
+		SELECT source_key FROM source_start_receipts
+		WHERE actor=? AND NOT EXISTS (SELECT 1 FROM json_each(acceptance_ids) ids JOIN triggers t ON t.id=ids.value WHERE t.finished_ns IS NULL)
+		ORDER BY accepted_ns ASC, source_key ASC LIMIT ?
+	)`, schedulerActor, deficit)
+	if err != nil {
+		return err
+	}
+	reclaimed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	deficit -= int(reclaimed)
+	if deficit > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM triggers WHERE id IN (
+			SELECT id FROM triggers
+			WHERE actor=? AND finished_ns IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM child_lineages WHERE acceptance_id=triggers.id AND tombstoned_ns IS NULL)
+			ORDER BY finished_ns ASC, id ASC LIMIT ?
+		)`, schedulerActor, deficit); err != nil {
+			return err
+		}
+	}
+	return triggerSlotCapacity(ctx, tx, additional)
+}
+
+func triggerSlotCount(ctx context.Context, tx *sql.Tx) (int, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM triggers)+(SELECT COUNT(*) FROM source_start_receipts)+(SELECT COUNT(*) FROM source_start_cursors)+(SELECT COUNT(*) FROM schedule_demands)").Scan(&count)
+	return count, err
+}
+
 // Shared receipt pressure includes cursors and empty deliveries as well as starts.
 func triggerSlotCapacity(ctx context.Context, tx *sql.Tx, additional int) error {
-	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM triggers)+(SELECT COUNT(*) FROM source_start_receipts)+(SELECT COUNT(*) FROM source_start_cursors)+(SELECT COUNT(*) FROM schedule_demands)").Scan(&count); err != nil {
+	count, err := triggerSlotCount(ctx, tx)
+	if err != nil {
 		return err
 	}
 	if additional < 0 || count > MaxRecords-additional {

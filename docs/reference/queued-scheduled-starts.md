@@ -33,11 +33,16 @@ waiting for capacity. This replaces the old single pending-fire marker for plain
 schedules: accepted observations remain distinct durable receipts. Queue limits
 bound storage; capacity limits still govern execution. The current shared limit
 is 10,000 records, including retained source receipts and completed starts.
-Completed records normally retain seven days of replay history, so sustained
-frequent schedules can fill the queue even when execution keeps up. Admission
-then pauses with the cursor unchanged until records expire; the next accepted
-observation coalesces only occurrences still within the one-hour window. This adapter does not
-provide configurable debounce or drop previously accepted starts.
+External-actor records retain seven days of replay history, while settled
+internal `scheduler` receipts and terminal `scheduler` starts retain two hours
+of replay history (`SchedulerReplayRetention`) and are reclaimed oldest-first
+under slot capacity pressure so frequent schedules do not deadlock an active
+queue. Live accepted or dispatching starts, child-pinned starts, cursors,
+outstanding demand, and unexpired external-actor history are never evicted; if
+those fill the 10,000-record bound, admission pauses with the cursor unchanged
+until capacity clears, and the next accepted observation coalesces only
+occurrences still within the one-hour window. This adapter does not provide
+configurable debounce or drop previously accepted starts.
 
 Adaptive idle backoff still applies. With the default coalesced policy, a suppressed observation commits an empty
 source receipt and advances the cursor, so it is not replayed as work after a

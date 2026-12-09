@@ -81,7 +81,7 @@ func (s *Store) CaptureScheduleDemand(ctx context.Context, capture ScheduleDeman
 		}
 	}
 	if found == 0 {
-		if err = triggerSlotCapacity(ctx, tx, 1); err != nil {
+		if err = ensureTriggerSlotCapacity(ctx, tx, 1, now); err != nil {
 			return err
 		}
 		if err = childByteCapacity(ctx, tx, len(payload)+len(id)+len(advance.Scope)+len(fingerprint)+4096); err != nil {

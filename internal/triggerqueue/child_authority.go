@@ -98,7 +98,7 @@ func (s *Store) BindChildAuthority(ctx context.Context, grant ChildAuthority, ex
 		if expectedGrant != "" {
 			return ErrChildAuthorityChanged
 		}
-		if err := childAuthorityCapacity(ctx, tx, grant.Gaggle); err != nil {
+		if err := childAuthorityCapacity(ctx, tx, grant.Gaggle, now); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -165,7 +165,7 @@ func (s *Store) CheckChildParentOpen(ctx context.Context, parent ChildParent) er
 	return nil
 }
 
-func childAuthorityCapacity(ctx context.Context, tx *sql.Tx, gaggle string) error {
+func childAuthorityCapacity(ctx context.Context, tx *sql.Tx, gaggle string, now time.Time) error {
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM child_authorities WHERE gaggle=?`, gaggle).Scan(&count); err != nil {
 		return err
@@ -173,7 +173,7 @@ func childAuthorityCapacity(ctx context.Context, tx *sql.Tx, gaggle string) erro
 	if count >= MaxChildAuthorities {
 		return ErrFull
 	}
-	return childIntakeCapacity(ctx, tx, gaggle, 0)
+	return childIntakeCapacity(ctx, tx, gaggle, 0, now)
 }
 
 // RevokeChildAuthority closes one attempt without changing its occurrence or
