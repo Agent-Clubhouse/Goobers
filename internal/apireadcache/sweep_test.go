@@ -3,6 +3,7 @@ package apireadcache
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestStartLockSweepRemovesStaleLockOnTick(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = watcher.Close() }()
-	if err := watcher.Add(dir); err != nil {
+	if err := watcher.Add(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -66,6 +67,9 @@ func TestStartLockSweepRemovesStaleLockOnTick(t *testing.T) {
 func staleSweepLock(t *testing.T, dir string) string {
 	t.Helper()
 	path := apiReadListLockPath(dir, "periodic-sweep-key")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}

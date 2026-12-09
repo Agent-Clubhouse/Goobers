@@ -51,11 +51,13 @@ import (
 )
 
 const (
-	apiReadCacheLockName   = "api-read-cache.lock"
-	apiReadCacheTTL        = 7 * 24 * time.Hour
-	apiReadSnapshotTTL     = time.Hour
-	apiReadCacheMaxEntries = 512
-	apiReadCacheMaxBytes   = 16 << 20
+	apiReadCacheLockName    = "api-read-cache.lock"
+	apiReadCacheLockDirName = "api-read-cache-locks"
+	apiReadListLockBuckets  = 256
+	apiReadCacheTTL         = 7 * 24 * time.Hour
+	apiReadSnapshotTTL      = time.Hour
+	apiReadCacheMaxEntries  = 512
+	apiReadCacheMaxBytes    = 16 << 20
 	// apiReadHTTPTimeout mirrors providers' own default provider HTTP timeout;
 	// the wrapper's inner client keeps the same round-trip budget.
 	apiReadHTTPTimeout              = 60 * time.Second
@@ -158,39 +160,45 @@ func newAPIReadCache(schedulerDir, snapshotID string, inner providers.HTTPClient
 // runs anywhere close to this long, so a file this old is safe to remove.
 const apiReadCacheStaleLockAge = 24 * time.Hour
 
-// CleanStaleLocks removes apiReadListLockPath lock files under schedulerDir
-// older than apiReadCacheStaleLockAge. Before removing one it takes a non-blocking
-// lock on it, which both confirms no peer currently holds it and closes the
-// TOCTOU window between the age check and the removal — a peer that opens
-// the path afterward simply creates a fresh file and locks that instead.
-// Best effort throughout: any error just leaves the file for a later sweep,
-// and this must never fail cache construction.
+// CleanStaleLocks removes stale apiReadListLockPath lock files older than
+// apiReadCacheStaleLockAge from both the bounded api-read-cache-locks
+// subdirectory and any legacy flat api-read-cache.lock.* files left directly
+// under schedulerDir (never touching the shared api-read-cache.lock file).
+// Before removing one it takes a non-blocking lock on it, which both confirms
+// no peer currently holds it and closes the TOCTOU window between the age check
+// and the removal — a peer that opens the path afterward simply creates a fresh
+// file and locks that instead. Best effort throughout: any error just leaves
+// the file for a later sweep, and this must never fail cache construction.
 //
 // Runs unconditionally on every call — deliberately NOT gated by a
 // once-per-schedulerDir guard (#4251). lock.Release never unlinks its file by
-// design (see the doc above), so every distinct list-request key a scheduler
-// dir has ever seen leaves a permanent zero-byte lock file behind; gating
-// this sweep to run only once per process meant a long-lived daemon's own
-// construction calls (each cache-construction call site — stage dispatch,
+// design (see the doc above), so stale lock files remain on disk until swept;
+// gating this sweep to run only once per process meant a long-lived daemon's
+// own construction calls (each cache-construction call site — stage dispatch,
 // open-PR polling, counter evaluation — recurs throughout its lifetime) never
-// got a second chance to reclaim them, so locks accrued unbounded between
-// restarts (measured ~14/hour). The scan itself stays cheap and self-limiting
-// regardless of call frequency: it's one os.ReadDir plus a mod-time compare
-// per entry, and only files already past the 24h cutoff are ever touched, so
-// calling it often costs nothing extra on a directory with nothing stale.
-// The daemon (cmd/goobers runUpContext) also drives it from a periodic sweep
-// ticker so a daemon whose own construction calls happen to be infrequent (or
-// absent, e.g. no open-PR polling configured) still gets a periodic pass.
+// got a second chance to reclaim them. The scan itself stays cheap and
+// self-limiting regardless of call frequency: it's an os.ReadDir plus a
+// mod-time compare per entry, and only files already past the 24h cutoff are
+// ever touched, so calling it often costs nothing extra on a directory with
+// nothing stale. The daemon (cmd/goobers runUpContext) also drives it from a
+// periodic sweep ticker so a daemon whose own construction calls happen to be
+// infrequent (or absent, e.g. no open-PR polling configured) still gets a
+// periodic pass.
 func CleanStaleLocks(schedulerDir string) {
 	if schedulerDir == "" {
 		return
 	}
-	entries, err := os.ReadDir(schedulerDir)
+	cutoff := time.Now().Add(-apiReadCacheStaleLockAge)
+	cleanStaleLocksInDir(filepath.Join(schedulerDir, apiReadCacheLockDirName), cutoff)
+	cleanStaleLocksInDir(schedulerDir, cutoff)
+}
+
+func cleanStaleLocksInDir(dir string, cutoff time.Time) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	prefix := apiReadCacheLockName + "."
-	cutoff := time.Now().Add(-apiReadCacheStaleLockAge)
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasPrefix(name, prefix) {
@@ -200,7 +208,7 @@ func CleanStaleLocks(schedulerDir string) {
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		path := filepath.Join(schedulerDir, name)
+		path := filepath.Join(dir, name)
 		held, err := acquireAPIReadCacheLock(path, apiReadCacheLockAcquireTimeout, lock.TryAcquire)
 		if err != nil {
 			continue // a live peer holds it (or it's otherwise unavailable) — leave it
@@ -382,7 +390,14 @@ func apiReadSnapshotKey(snapshotID, key string) string {
 
 func apiReadListLockPath(schedulerDir, key string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(schedulerDir, apiReadCacheLockName+"."+hex.EncodeToString(sum[:8]))
+	return filepath.Join(schedulerDir, apiReadCacheLockDirName, fmt.Sprintf("%s.%02x", apiReadCacheLockName, int(sum[0])%apiReadListLockBuckets))
+}
+
+func tryAcquireAPIReadCacheLock(lockPath string) (*lock.Handle, error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return nil, err
+	}
+	return lock.TryAcquire(lockPath)
 }
 
 type apiReadCacheLockResult struct {
@@ -532,7 +547,7 @@ func (a *apiReadCacheLockAttempt) acquired() (*lock.Handle, error) {
 // withAPIReadCacheLock fails open on contention or a blocked file open. The
 // cache is optional, so provider reads must not wait behind its filesystem I/O.
 func withAPIReadCacheLock(lockPath string, budget time.Duration, fn func() error) error {
-	held, err := acquireAPIReadCacheLock(lockPath, budget, lock.TryAcquire)
+	held, err := acquireAPIReadCacheLock(lockPath, budget, tryAcquireAPIReadCacheLock)
 	if err != nil {
 		return err
 	}
