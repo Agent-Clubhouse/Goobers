@@ -73,7 +73,7 @@ func TestOccurrenceCursorCapacityRollbackAndLegacyAdoption(t *testing.T) {
 	if positions, pending, err := s.SourceOccurrences(t.Context(), "scope", "A", 2); err != nil || pending || !positions[0].Equal(base.Add(time.Minute)) {
 		t.Fatal(positions, pending, err)
 	}
-	if _, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<9997) INSERT INTO triggers(id,key,actor,payload,state,accepted_ns) SELECT 'old-'||x,'old-'||x,'scheduler',x,'accepted',1 FROM n`); err != nil {
+	if _, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<9998) INSERT INTO triggers(id,key,actor,payload,state,accepted_ns) SELECT 'old-'||x,'old-'||x,'scheduler',x,'accepted',1 FROM n`); err != nil {
 		t.Fatal(err)
 	}
 	batch.Key = "full"

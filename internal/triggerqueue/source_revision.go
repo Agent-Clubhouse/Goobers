@@ -27,7 +27,7 @@ func (s *Store) SourceCursorRevision(ctx context.Context, scope, revision string
 	err = tx.QueryRowContext(ctx, `SELECT cursor_ns,legacy_pending,revision FROM source_start_cursors WHERE scope=?`, scope).Scan(&ns, &pending, &prior)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if err = triggerSlotCapacity(ctx, tx, 1); err != nil {
+		if err = ensureTriggerSlotCapacity(ctx, tx, 1, observed); err != nil {
 			return time.Time{}, false, err
 		}
 		if err = childByteCapacity(ctx, tx, len(scope)+len(revision)+4096); err != nil {

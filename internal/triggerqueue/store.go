@@ -23,9 +23,10 @@ import (
 
 // Acceptance limits bound both live custody and retained replay history.
 const (
-	MaxRecords      = 10000
-	MaxPayloadBytes = 16 << 10
-	ReplayRetention = 7 * 24 * time.Hour
+	MaxRecords               = 10000
+	MaxPayloadBytes          = 16 << 10
+	ReplayRetention          = 7 * 24 * time.Hour
+	SchedulerReplayRetention = 2 * time.Hour
 )
 
 // Admission errors distinguish payload conflicts from exhausted capacity.
@@ -165,10 +166,7 @@ func (s *Store) AcceptAdmitted(ctx context.Context, key, actor string, payload [
 			return Record{}, false, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM triggers WHERE finished_ns IS NOT NULL AND finished_ns < ?", now.Add(-ReplayRetention).UnixNano()); err != nil {
-		return Record{}, false, err
-	}
-	if err := triggerSlotCapacity(ctx, tx, 1); err != nil {
+	if err := ensureTriggerSlotCapacity(ctx, tx, 1, now); err != nil {
 		return Record{}, false, err
 	}
 	if err := childByteCapacity(ctx, tx, len(payload)+len(actor)+len(key)); err != nil {

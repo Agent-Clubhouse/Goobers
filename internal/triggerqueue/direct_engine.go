@@ -44,10 +44,7 @@ func (s *Store) AcceptDirectEngine(ctx context.Context, key, actor string, paylo
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Record{}, false, err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM triggers WHERE finished_ns IS NOT NULL AND finished_ns < ?", now.Add(-ReplayRetention).UnixNano()); err != nil {
-		return Record{}, false, err
-	}
-	if err := triggerSlotCapacity(ctx, tx, 1); err != nil {
+	if err := ensureTriggerSlotCapacity(ctx, tx, 1, now); err != nil {
 		return Record{}, false, err
 	}
 	if err = childByteCapacity(ctx, tx, len(input)+len(payload)+len(key)+len(actor)); err != nil {

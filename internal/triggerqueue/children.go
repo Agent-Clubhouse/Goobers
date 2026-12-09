@@ -277,7 +277,7 @@ func (s *Store) AcceptChild(ctx context.Context, req ChildAcceptance, now time.T
 	if !errors.Is(err, sql.ErrNoRows) {
 		return ChildRecord{}, false, err
 	}
-	if err = childIntakeCapacity(ctx, tx, identity.Gaggle, req.proposalBytes()+childStorageReservation(req)); err != nil {
+	if err = childIntakeCapacity(ctx, tx, identity.Gaggle, req.proposalBytes()+childStorageReservation(req), now); err != nil {
 		return ChildRecord{}, false, err
 	}
 	sequence, err := reserveChildOccurrence(ctx, tx, identity, req.MaxChildren, now)
@@ -362,9 +362,9 @@ func reserveChildOccurrence(ctx context.Context, tx *sql.Tx, identity ChildIdent
 	return count + 1, nil
 }
 
-func childIntakeCapacity(ctx context.Context, tx *sql.Tx, gaggle string, proposalBytes int) error {
+func childIntakeCapacity(ctx context.Context, tx *sql.Tx, gaggle string, proposalBytes int, now time.Time) error {
 	var lineages, tombstones int
-	if err := triggerSlotCapacity(ctx, tx, 1); err != nil {
+	if err := ensureTriggerSlotCapacity(ctx, tx, 1, now); err != nil {
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FILTER(WHERE tombstoned_ns IS NULL),COUNT(*) FILTER(WHERE tombstoned_ns IS NOT NULL) FROM child_lineages WHERE gaggle=?`, gaggle).Scan(&lineages, &tombstones); err != nil {
