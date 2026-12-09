@@ -130,3 +130,25 @@ func TestSharedVisibilityDaemonFindsRegistrationWithoutLocalClaim(t *testing.T) 
 		t.Fatalf("empty-ledger retry did not run: %v %d", err, calls)
 	}
 }
+
+func TestSharedVisibilityRepositoriesWithPopulatedAPIReadCacheLockDir(t *testing.T) {
+	layout := instance.NewLayout(t.TempDir())
+	repo := providers.RepositoryRef{Provider: providers.ProviderGitHub, Owner: "acme", Name: "repo"}
+	if err := registerSharedVisibilityRepository(t.Context(), layout, repo); err != nil {
+		t.Fatal(err)
+	}
+	lockDir := filepath.Join(layout.SchedulerDir(), "api-read-cache-locks")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 256 {
+		path := filepath.Join(lockDir, fmt.Sprintf("api-read-cache.lock.%02x", i))
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repos, err := sharedVisibilityRepositories(layout)
+	if err != nil || len(repos) != 1 || repos[0] != repo {
+		t.Fatalf("sharedVisibilityRepositories with lock subdir = (%+v, %v), want [%+v]", repos, err, repo)
+	}
+}

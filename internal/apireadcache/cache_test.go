@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -604,6 +606,13 @@ func TestNewAPIReadCacheCleansStaleListLocksAtStartup(t *testing.T) {
 	dir := t.TempDir()
 
 	stale := apiReadListLockPath(dir, "stale-key")
+	fresh := apiReadListLockPath(dir, "fresh-key")
+	if stale == fresh {
+		t.Fatalf("test keys collided in the same lock bucket: %s", stale)
+	}
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(stale, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +621,6 @@ func TestNewAPIReadCacheCleansStaleListLocksAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fresh := apiReadListLockPath(dir, "fresh-key")
 	if err := os.WriteFile(fresh, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +653,7 @@ func TestNewAPIReadCacheCleansStaleListLocksAtStartup(t *testing.T) {
 func TestNewAPIReadCacheCleanupSkipsHeldLock(t *testing.T) {
 	dir := t.TempDir()
 	held := apiReadListLockPath(dir, "held-key")
-	handle, err := lock.TryAcquire(held)
+	handle, err := tryAcquireAPIReadCacheLock(held)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,6 +685,9 @@ func TestNewAPIReadCacheCleanupSkipsHeldLock(t *testing.T) {
 func TestCleanStaleAPIReadCacheLocksSweepsAcrossRepeatedCallsWithoutRestart(t *testing.T) {
 	dir := t.TempDir()
 	path := apiReadListLockPath(dir, "aging-key")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -706,17 +717,102 @@ func TestCleanStaleAPIReadCacheLocksSweepsAcrossRepeatedCallsWithoutRestart(t *t
 
 	// A third pass on an already-clean directory must stay a no-op — the
 	// sweep is safe to call as often as the ticker likes.
-	entriesBefore, err := os.ReadDir(dir)
+	entriesBefore, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	CleanStaleLocks(dir)
-	entriesAfter, err := os.ReadDir(dir)
+	entriesAfter, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entriesBefore) != len(entriesAfter) {
 		t.Fatalf("directory entry count changed on a no-op sweep: before=%d after=%d", len(entriesBefore), len(entriesAfter))
+	}
+}
+
+func TestAPIReadListLocksStayBoundedInSubdirectory(t *testing.T) {
+	dir := t.TempDir()
+	const distinctKeys = 600
+	for i := range distinctKeys {
+		key := fmt.Sprintf("mutation-gen-%d\x00https://api.github.com/repos/acme/app/issues?state=open&page=%d", i, i%7)
+		held, err := tryAcquireAPIReadCacheLock(apiReadListLockPath(dir, key))
+		if err != nil {
+			t.Fatalf("acquire list lock %d: %v", i, err)
+		}
+		if err := held.Release(); err != nil {
+			t.Fatalf("release list lock %d: %v", i, err)
+		}
+	}
+
+	rootEntries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range rootEntries {
+		if strings.HasPrefix(entry.Name(), apiReadCacheLockName+".") {
+			t.Fatalf("unexpected flat per-key lock file in schedulerDir: %s", entry.Name())
+		}
+	}
+	if len(rootEntries) != 1 || !rootEntries[0].IsDir() || rootEntries[0].Name() != apiReadCacheLockDirName {
+		t.Fatalf("schedulerDir entries = %v, want only %q subdirectory", rootEntries, apiReadCacheLockDirName)
+	}
+
+	lockEntries, err := os.ReadDir(filepath.Join(dir, apiReadCacheLockDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lockEntries) == 0 || len(lockEntries) > apiReadListLockBuckets {
+		t.Fatalf("lock subdir entries = %d, want in (0, %d]", len(lockEntries), apiReadListLockBuckets)
+	}
+}
+
+func TestCleanStaleLocksCleansSubdirAndLegacyFlatLocks(t *testing.T) {
+	dir := t.TempDir()
+	staleTime := time.Now().Add(-apiReadCacheStaleLockAge - time.Hour)
+
+	subdirStale := apiReadListLockPath(dir, "subdir-stale-key")
+	subdirFresh := apiReadListLockPath(dir, "subdir-fresh-key")
+	if subdirStale == subdirFresh {
+		t.Fatalf("test keys collided in the same lock bucket: %s", subdirStale)
+	}
+	if err := os.MkdirAll(filepath.Dir(subdirStale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{subdirStale, subdirFresh} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(subdirStale, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyStale := filepath.Join(dir, apiReadCacheLockName+".0123456789abcdef")
+	legacyFresh := filepath.Join(dir, apiReadCacheLockName+".fedcba9876543210")
+	mainLock := filepath.Join(dir, apiReadCacheLockName)
+	for _, p := range []string{legacyStale, legacyFresh, mainLock} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{legacyStale, mainLock} {
+		if err := os.Chtimes(p, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	CleanStaleLocks(dir)
+
+	for _, removed := range []string{subdirStale, legacyStale} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("stale lock %q survived CleanStaleLocks: err=%v", removed, err)
+		}
+	}
+	for _, kept := range []string{subdirFresh, legacyFresh, mainLock} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("lock %q should not have been removed: %v", kept, err)
+		}
 	}
 }
 

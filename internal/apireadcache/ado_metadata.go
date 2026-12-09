@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/goobers/goobers/internal/platform/lock"
 	"github.com/goobers/goobers/providers"
 )
 
@@ -24,7 +23,7 @@ func (c *apiReadCache) readADOStateMetadata(req *http.Request) (*http.Response, 
 	// authorization partition and full representation/credential identity, but
 	// do not invalidate metadata on every ordinary stage write.
 	key := "ado-state-metadata-v1:" + scopedRequestKey(c.partition, req)
-	held, err := apiReadCacheLocks.acquireContext(req.Context(), apiReadListLockPath(c.schedulerDir, key), c.lockBudget, lock.TryAcquire)
+	held, err := apiReadCacheLocks.acquireContext(req.Context(), apiReadListLockPath(c.schedulerDir, key), c.lockBudget, tryAcquireAPIReadCacheLock)
 	if err != nil {
 		return c.do(req)
 	}

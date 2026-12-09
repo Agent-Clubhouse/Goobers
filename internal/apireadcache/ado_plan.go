@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/goobers/goobers/internal/platform/lock"
 	"github.com/goobers/goobers/providers"
 )
 
@@ -44,7 +43,7 @@ func (c *apiReadCache) readADOPlan(req *http.Request, digest string) (*http.Resp
 			return c.do(req)
 		}
 	}
-	held, err := apiReadCacheLocks.acquireContext(req.Context(), apiReadListLockPath(c.schedulerDir, key), c.lockBudget, lock.TryAcquire)
+	held, err := apiReadCacheLocks.acquireContext(req.Context(), apiReadListLockPath(c.schedulerDir, key), c.lockBudget, tryAcquireAPIReadCacheLock)
 	if err != nil {
 		if err := req.Context().Err(); err != nil {
 			return nil, err
