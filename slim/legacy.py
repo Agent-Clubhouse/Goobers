@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
@@ -104,11 +105,60 @@ def results(root):
             assert outputs["n"] == 2
         assert ("record" in stages(events)) == (not reason)
         assert reason in json.dumps(events), (i, reason)
-        print("G06", i, phase, reason, flush=True)
+        print("G06", i, phase, reason, file=sys.stderr, flush=True)
+
+
+def portable(case, root):
+    if case == "P01":
+        text = probe.split("      next:")[0].replace("inspect", "hello")
+        init(root, text)
+        validate(root)
+        assert '"hello" -> "<complete>"' in command(root, "workflow", "show", "--dot", "probe")
+        command(root, "run", "demo/probe")
+        assert stages(history(root, "completed")[1]) == ["hello"]
+    elif case == "P02":
+        for n, expected in [(2, "report"), (1, "skip")]:
+            copy = root.parent / str(n)
+            script = root.parent / "count"
+            script.write_text(f"""#!/bin/sh
+printf '%s' '{json.dumps({"count": n})}' > "$GOOBERS_INPUT_RESULTFILE"
+""")
+            script.chmod(0o700)
+            text = probe.replace("inspect", "read").replace("record", "report").replace("check", "gate")
+            text = text.replace("[git, --version]", f'["{script}"]', 1)
+            text = text.replace("      next:", "      inputs: {resultFile: answer.json}\n      next:")
+            text = text.replace("  gates:", """    - name: skip
+      type: deterministic
+      goal: Skip the report.
+      run: {command: [git, --version], workspace: scratch}
+  gates:""")
+            text = text.replace("gate: status-equals, params: {equals: success}",
+                                'check: output-numeric-gte, params: {key: count, threshold: "2"}')
+            init(copy, text.replace('fail: "@abort"', "fail: skip"))
+            validate(copy)
+            command(copy, "run", "demo/probe")
+            events = history(copy, "completed")[1]
+            assert stages(events) == ["read", expected]
+            assert [e["target"] for e in events if e["type"] == "gate.evaluated"] == [expected]
+    elif case == "P03":
+        for i, bad in enumerate([
+                probe.replace("name: record", "name: inspect"),
+                probe.replace(', fail: "@abort"', ""),
+                probe.replace("pass: record", "pass: missing"),
+                probe.replace("type: deterministic", "type: agentic\n      goober: missing", 1),
+                probe.replace("next: check", "next: inspect")]):
+            copy = root.parent / str(i)
+            init(copy, bad)
+            report = json.loads(command(copy, "validate", "--json", code=1))
+            assert not report["ok"] and report["counts"]["errors"] > 0
+    else:
+        raise ValueError("no legacy probe")
 
 
 def legacy(case, root):
-    if case == "G01":
+    if case.startswith("P"):
+        portable(case, root)
+    elif case == "G01":
         init(root, None)
         validate(root)
         command(root, "run", "demo")
@@ -148,7 +198,6 @@ def legacy(case, root):
 
 
 if __name__ == "__main__":
-    import sys
     for case in sys.argv[1:] or ["G01", "G02", "G03", "G04", "G05", "G06", "G08"]:
         with tempfile.TemporaryDirectory() as tmp:
             try:
