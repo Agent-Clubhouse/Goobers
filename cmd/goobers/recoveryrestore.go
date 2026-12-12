@@ -144,18 +144,9 @@ func restoreDownloadedRecovery(ctx context.Context, key, issue string, consume f
 }
 
 func restoreConfiguredRecovery(ctx context.Context, layout instance.Layout, recordPath, destination, branch string, registry *journal.RegistryScrubber) (string, error) {
-	record, err := recovery.ReadRetainedRecord(recordPath)
-	// An overflow record carries the same identity without an archive
-	// binding, so it is read by its own reader and restored from the mirror
-	// ref instead of from a bundle beside it (#5370).
-	overflow := false
+	record, overflow, err := readRecoveryEntryWithTier(recordPath)
 	if err != nil {
-		var overflowErr error
-		record, overflowErr = recovery.ReadOverflowRecord(recordPath)
-		if overflowErr != nil {
-			return "", err
-		}
-		overflow = true
+		return "", err
 	}
 	if !time.Now().Before(record.RetainUntil) {
 		return "", fmt.Errorf("recovery retention deadline has expired")

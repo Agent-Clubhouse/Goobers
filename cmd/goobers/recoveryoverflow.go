@@ -169,22 +169,29 @@ func promoteRecoveryOverflowEntry(ctx context.Context, layout instance.Layout, s
 	return false, fmt.Errorf("recovery overflow promotion requires an existing managed repository")
 }
 
-// readRecoveryEntryRecord reads the current record for an entry in EITHER
-// tier, so selection, abandonment, viewing and restore treat an overflow
-// entry as first-class rather than as a record they cannot parse. The
-// retained read is tried first because it is the one that also overlays a
-// renewal sidecar, which the overflow tier has no equivalent of.
-func readRecoveryEntryRecord(path string) (recovery.Record, error) {
-	readprobe.RecordRecoveryRecordRead()
+// readRecoveryEntryWithTier reads the current record for an entry in EITHER
+// tier and reports whether it came from the bundle-less overflow tier (#5370).
+// The retained read is tried first because it also overlays any renewal
+// sidecar, which the overflow tier has no equivalent of.
+func readRecoveryEntryWithTier(path string) (recovery.Record, bool, error) {
 	record, err := recovery.ReadRetainedRecord(path)
 	if err == nil {
-		return record, nil
+		return record, false, nil
 	}
 	overflow, overflowErr := recovery.ReadOverflowRecord(path)
 	if overflowErr != nil {
-		return recovery.Record{}, err
+		return recovery.Record{}, false, err
 	}
-	return overflow, nil
+	return overflow, true, nil
+}
+
+// readRecoveryEntryRecord reads the current record for an entry in EITHER
+// tier, so selection, abandonment, viewing and restore treat an overflow
+// entry as first-class rather than as a record they cannot parse.
+func readRecoveryEntryRecord(path string) (recovery.Record, error) {
+	readprobe.RecordRecoveryRecordRead()
+	record, _, err := readRecoveryEntryWithTier(path)
+	return record, err
 }
 
 // recoveryEntriesWithOverflow appends the overflow tier to a retained set.
@@ -211,29 +218,35 @@ func importRecoveryObjects(ctx context.Context, layout instance.Layout, cfg *ins
 	if err != nil {
 		return err
 	}
-	manager, err := worktree.NewManager(layout.WorkcopiesDir())
+	workcopiesRoots, err := layout.WorkcopiesDirs()
 	if err != nil {
 		return err
 	}
 	imported := false
-	found, err := manager.WithRecoveryRepositories(ctx, url, func(repositories []string) error {
-		source, err := recovery.OverflowSource(ctx, repositories, record)
-		if err != nil || source == "" {
+	for _, root := range workcopiesRoots {
+		manager, err := worktree.NewManager(root)
+		if err != nil {
 			return err
 		}
-		if err := recovery.ImportSnapshotFromRepository(ctx, destination, source, record); err != nil {
+		_, err = manager.WithRecoveryRepositories(ctx, url, func(repositories []string) error {
+			source, err := recovery.OverflowSource(ctx, repositories, record)
+			if err != nil || source == "" {
+				return err
+			}
+			if err := recovery.ImportSnapshotFromRepository(ctx, destination, source, record); err != nil {
+				return err
+			}
+			imported = true
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		imported = true
-		return nil
-	})
-	if err != nil {
-		return err
+		if imported {
+			return nil
+		}
 	}
-	if !found || !imported {
-		return fmt.Errorf("recovery overflow objects are no longer present in a managed repository for %s", record.Ref)
-	}
-	return nil
+	return fmt.Errorf("recovery overflow objects are no longer present in a managed repository for %s", record.Ref)
 }
 
 // retireExpiredRecoveryOverflow applies the SAME retirement rules to the

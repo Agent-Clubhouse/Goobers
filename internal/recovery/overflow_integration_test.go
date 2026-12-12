@@ -54,6 +54,25 @@ func TestIntegrationOverflowRestoresTheSameTreeAsABundle(t *testing.T) {
 	if fromBundle != fromOverflow {
 		t.Fatalf("restoring from the overflow tier produced a different tree than the bundle: %s != %s", fromBundle, fromOverflow)
 	}
+
+	// Linked worktrees share their object and ref store with their common
+	// repository; importing from source into a linked worktree of source must
+	// verify the existing pin without attempting a self-referential fetch.
+	linkedWorktree := filepath.Join(t.TempDir(), "linked")
+	recoveryTestGit(t, source, "worktree", "add", "--detach", linkedWorktree, overflowRecord.BaseSHA)
+	t.Cleanup(func() {
+		recoveryTestGit(t, source, "worktree", "remove", "--force", linkedWorktree)
+	})
+	if err := ImportSnapshotFromRepository(context.Background(), linkedWorktree, source, overflowRecord); err != nil {
+		t.Fatalf("import overflow into linked worktree of source: %v", err)
+	}
+	linkedCommit, err := RestoreSnapshot(context.Background(), linkedWorktree, overflowRecord, overflowRecord.BaseSHA, "restored-linked", 1<<20)
+	if err != nil {
+		t.Fatalf("restore in linked worktree: %v", err)
+	}
+	if got := recoveryTestGit(t, linkedWorktree, "rev-parse", linkedCommit+"^{tree}"); got != fromBundle {
+		t.Fatalf("linked worktree restore tree mismatch: %s != %s", got, fromBundle)
+	}
 }
 
 // restoreIntoFreshClone restores record into a clone of source and returns the
