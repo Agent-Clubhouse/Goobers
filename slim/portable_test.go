@@ -3,7 +3,7 @@ package slim_test
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goobers/goobers/internal/testgit"
 	"github.com/goobers/goobers/slim"
 )
 
@@ -360,9 +361,9 @@ func repo(t *testing.T) (string, string, string, string) {
 func project(t *testing.T) (string, func(string) string) {
 	dir := t.TempDir()
 	git := func(args ...string) string {
-		cmd := exec.Command("git", args...)
+		cmd := testgit.Command(args...)
 		cmd.Dir = dir
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1"}
+		cmd.Env = testgit.IsolateEnvironment([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir})
 		b, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("fixture git: %v %s", err, b)
