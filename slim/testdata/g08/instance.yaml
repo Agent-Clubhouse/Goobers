@@ -1,0 +1,4 @@
+apiVersion: goobers.dev/v1alpha1
+kind: Instance
+repos: []
+runConditions: {maxParallelRuns: 1}

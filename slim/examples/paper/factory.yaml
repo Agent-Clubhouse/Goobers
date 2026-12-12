@@ -1,0 +1,21 @@
+schemaVersion: "0.1"
+name: Paper mill
+repositories: [{owner: demo, name: offline}]
+secrets: [fixture]
+workerDefaults: {model: fixture, secrets: [fixture]}
+blueprint:
+  worker: lead
+  start: {to: outline}
+  stages:
+    outline:
+      worker: lead
+      prompt: Name a document.
+      to: inspect
+    inspect:
+      worker: reader
+      prompt: Review the document title.
+      gates:
+        confirm: {prompt: "Accept the title?", outputs: "yes or no"}
+      to:
+        - {stage: end, when: "confirm is yes"}
+        - {stage: outline, when: "confirm is no"}

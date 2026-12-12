@@ -1,0 +1,7 @@
+apiVersion: goobers.dev/v1alpha1
+kind: Gaggle
+metadata: {name: demo}
+spec:
+  project: {provider: github, owner: demo, name: offline, branch: main}
+  backlog: {provider: github, project: demo/offline}
+  isolation: {namespace: gaggle-demo}

@@ -1,0 +1,1 @@
+{"taskId":"inspect","attempt":1,"workflowId":"probe","dslVersion":"2.0","runId":"11111111111111111111111111111111","gaggle":"demo","goal":"Identify Git.","workspace":"/fixture/work","repoRef":{"provider":"github","owner":"demo","name":"offline","branch":"main"},"limits":{"maxDurationSeconds":600},"inputs":{"label":"007"}}

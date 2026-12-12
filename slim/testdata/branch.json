@@ -1,0 +1,5 @@
+{"branchCompleteness":[
+  {"branch":1,"name":"A","status":"succeeded","artifacts":0},
+  {"branch":2,"name":"B","status":"skipped","artifacts":0},
+  {"branch":3,"name":"C","status":"succeeded","artifacts":0}
+]}
