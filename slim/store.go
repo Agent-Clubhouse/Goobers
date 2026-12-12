@@ -113,6 +113,12 @@ func (c *Controller) update(f func(*state) error) error {
 	if err := f(s); err != nil {
 		return err
 	}
+	for item, claim := range s.Claims {
+		if r := s.lookup(claim.Key); r != nil && !r.Active() && !r.unresolved() {
+			delete(s.Claims, item)
+			r.Fence = ""
+		}
+	}
 	body, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -200,6 +206,17 @@ func (s *state) submit(now time.Time, actor, key, payload string) (*Run, error) 
 			return nil, errors.New("submission conflict")
 		}
 		return r, nil
+	}
+	if s.Active.Capacity > 0 {
+		free := s.Active.Capacity
+		for _, run := range s.Runs {
+			if run.Active() {
+				free--
+			}
+		}
+		if free <= 0 {
+			return nil, errors.New("capacity exhausted")
+		}
 	}
 	if s.Paused || s.Retired {
 		return nil, errors.New("intake paused")

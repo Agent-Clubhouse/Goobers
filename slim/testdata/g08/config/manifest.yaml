@@ -1,0 +1,4 @@
+apiVersion: goobers.dev/v1alpha1
+kind: Manifest
+metadata: {name: mill}
+spec: {instance: {name: mill, environment: dev}, gaggles: [demo]}

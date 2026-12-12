@@ -17,14 +17,16 @@ import (
 
 // Job carries only the inputs of the assigned attempt. Token fences all replies.
 type Job struct {
-	Key, Token, Worker, Arm, Status string
-	Item                            json.RawMessage
-	Stage                           Stage
-	Role                            Role
-	Visit, Attempt                  int
-	Deadline                        time.Time
-	Inputs                          map[string]any
-	Blobs                           map[string][]byte
+	Key, Token, Worker, Arm, Status, ChildState string
+	Item                                        json.RawMessage
+	ItemDigest                                  string
+	Outputs                                     map[string]any
+	Stage                                       Stage
+	Role                                        Role
+	Visit, Attempt                              int
+	Deadline                                    time.Time
+	Inputs                                      map[string]any
+	Blobs                                       map[string][]byte
 }
 
 // Result separates infrastructure rejection from a negative work result.
@@ -95,7 +97,7 @@ func (r *Run) bindings(c *Controller, s Stage) (map[string]any, map[string][]byt
 			}
 			return nil, nil, fmt.Errorf("missing %s, available %v", ref, slices.Sorted(maps.Keys(r.Outputs[source])))
 		}
-		if artifact, ok := v.(map[string]any); ok {
+		if artifact, ok := v.(map[string]any); ok && artifact["digest"] != nil {
 			hash, _ := artifact["digest"].(string)
 			b, err := c.blob(hash)
 			if err != nil {
@@ -109,36 +111,49 @@ func (r *Run) bindings(c *Controller, s Stage) (map[string]any, map[string][]byt
 	return values, blobs, nil
 }
 
-func (g *Group) freeze() ([]*Job, error) {
+func (g *Group) freeze(source *slot) ([]*Job, error) {
 	if g.Width < 1 || g.Width > 32 || !slices.Contains([]string{"fail-fast", "all-or-nothing", "continue"}, g.Policy) {
 		return nil, errors.New("invalid group width or policy")
 	}
 	var jobs []*Job
-	if g.Roster != nil {
-		if len(g.Arms) > 0 {
-			return nil, errors.New("choose static arms or map")
+	if len(g.Arms) == 0 {
+		if g.Source == "" {
+			return nil, errors.New("map source required")
 		}
-		items, err := fanout.FreezeRoster(g.Roster, fanout.SourceMediaType)
+		if source == nil {
+			return nil, nil
+		}
+		items, err := fanout.FreezeRoster(source.data, fanout.SourceMediaType)
 		if err != nil {
 			return nil, err
 		}
 		for _, v := range items {
-			jobs = append(jobs, &Job{Arm: v.Identity, Item: v.Item})
+			jobs = append(jobs, &Job{Arm: v.Identity, Item: v.Item, ItemDigest: v.Digest})
 		}
 	} else {
+		var selected []string
+		if source != nil {
+			var err error
+			selected, err = g.selectArms(source)
+			if err != nil {
+				return nil, err
+			}
+		}
 		for i, a := range g.Arms {
 			if !fanout.ValidIdentity(a) || slices.Contains(g.Arms[:i], a) {
 				return nil, errors.New("invalid arm")
 			}
-			if !slices.Contains(g.Optional, a) || slices.Contains(g.Selected, a) {
-				jobs = append(jobs, &Job{Arm: a})
+			j := &Job{Arm: a}
+			if slices.Contains(g.Optional, a) && !slices.Contains(selected, a) {
+				j.Status = "skipped"
 			}
+			jobs = append(jobs, j)
 		}
 	}
 	return jobs, nil
 }
 
-func (r *Run) enter(now time.Time, s Stage) {
+func (r *Run) enter(now time.Time, s Stage, c *Controller) {
 	if r.Attempt == 0 {
 		r.Visits[s.Name]++
 		if r.Visits[s.Name] > max(1, r.Plan.Visits) {
@@ -179,15 +194,13 @@ func (r *Run) enter(now time.Time, s Stage) {
 		r.Phase = "waiting"
 		r.emit(now, "wait", s.Question.Prompt)
 	case s.Group != nil:
-		jobs, err := s.Group.freeze()
+		jobs, err := c.freeze(r, s.Group)
 		if err != nil {
 			r.finish(now, "failed", err.Error())
 			return
 		}
 		r.Jobs = jobs
-		if len(jobs) == 0 {
-			r.join(now, s)
-		}
+		r.join(now, s)
 	default:
 		r.Jobs = []*Job{{}}
 	}
@@ -213,6 +226,7 @@ func (r *Run) join(now time.Time, s Stage) {
 		return
 	}
 	r.emit(now, "join", strings.Join(statuses, ","))
+	r.Outputs[s.Name] = summary(r.Jobs, len(s.Group.Arms) == 0)
 	if failed && s.Group.Policy != "continue" {
 		r.move(now, s.Failure, "failed group")
 	} else {
@@ -252,11 +266,14 @@ func (c *Controller) Pull(worker string, offer Resources) (job *Job, err error) 
 	err = c.update(func(db *state) error {
 		now := c.now()
 		for _, r := range db.Runs {
-			if r.Phase == "pending" && db.Paused {
+			if !db.authorized(r, now) || (r.Phase == "pending" && db.Paused) {
 				continue
 			}
 			for r.Active() && r.Phase != "waiting" && r.Phase != "uncertain" && !now.Before(r.Ready) {
 				s := r.Plan.find(r.Current)
+				if s.Publish != "" {
+					break
+				}
 				if err := s.placement(r.Plan, c.offer); err != nil {
 					r.finish(now, "blocked", s.Name+": "+err.Error())
 					break
@@ -265,7 +282,7 @@ func (c *Controller) Pull(worker string, offer Resources) (job *Job, err error) 
 					break
 				}
 				if len(r.Jobs) == 0 {
-					r.enter(now, s)
+					r.enter(now, s, c)
 					if len(r.Jobs) == 0 {
 						continue
 					}
@@ -323,7 +340,7 @@ func (r *Run) live(worker, token string, now time.Time) *Job {
 func (c *Controller) Confirm(worker, key, token string) error {
 	return c.update(func(db *state) error {
 		r := db.lookup(key)
-		if r == nil || r.live(worker, token, c.now()) == nil {
+		if r == nil || !db.authorized(r, c.now()) || r.live(worker, token, c.now()) == nil {
 			return errors.New("stale launch")
 		}
 		r.emit(c.now(), "confirmed", worker)
@@ -340,7 +357,7 @@ func (c *Controller) Complete(worker, key, token string, result Result) error {
 			return errors.New("unknown request")
 		}
 		job := r.live(worker, token, now)
-		if job == nil {
+		if job == nil || job.ChildState == "pending" || !db.authorized(r, now) {
 			return errors.New("stale attempt")
 		}
 		s := job.Stage
@@ -356,6 +373,7 @@ func (c *Controller) Complete(worker, key, token string, result Result) error {
 		}
 		e := r.emit(now, "result", result.Status+" "+result.Reason)
 		if s := r.Plan.find(r.Current); s.Group != nil {
+			job.Outputs = result.Outputs
 			job.Status = result.Status
 			if job.Status != "success" {
 				job.Status = "failure"
@@ -469,6 +487,9 @@ func (c *Controller) Cancel(key, request, reason string) error {
 		}
 		if r.CancelKey == request && r.Reason == reason {
 			return nil
+		}
+		if r.unresolved() {
+			return errors.New("reconcile publication before cancelling")
 		}
 		if !r.Active() {
 			return errors.New("already settled")

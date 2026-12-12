@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/goobers/goobers/internal/jcs"
@@ -22,9 +23,9 @@ import (
 
 // Peer is configured on the server. Workers cannot submit jobs or read runs.
 type Peer struct {
-	Name, Token string
-	Offer       Resources
-	Operator    bool
+	Name, Token    string
+	Offer          Resources
+	Operator, View bool
 }
 
 type message struct {
@@ -43,7 +44,11 @@ func (c *Controller) Handler(peers []Peer) http.Handler {
 				who = p
 			}
 		}
-		if who.Name == "" || r.Method != "POST" {
+		if who.Name != "" && (who.Operator || who.View) && (strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/.well-known/goobers") {
+			c.compat(w, r, who)
+			return
+		}
+		if who.Name == "" || who.View || r.Method != "POST" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -155,6 +160,10 @@ func Scratch(ctx context.Context, j Job, allowed []string) Result {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cmd := exec.CommandContext(ctx, allowed[0], allowed[1:]...)
+	var stdout bytes.Buffer
+	if slices.Equal(allowed, []string{"git", "--version"}) {
+		cmd.Stdout = &stdout
+	}
 	cmd.Dir = dir
 	cmd.Env = []string{}
 	path := filepath.Join(dir, "result.json")
@@ -164,6 +173,9 @@ func Scratch(ctx context.Context, j Job, allowed []string) Result {
 	result := Result{Status: "success"}
 	if err := cmd.Run(); err != nil {
 		result = bad("nonzero_exit")
+	}
+	if stdout.Len() > 0 {
+		result.Artifacts = map[string][]byte{"stdout": stdout.Bytes()}
 	}
 	if s.ResultFile != "" {
 		f, err := os.Open(path)

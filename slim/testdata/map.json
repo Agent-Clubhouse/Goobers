@@ -1,0 +1,7 @@
+{"mapCompleteness":[
+  {"branch":1,"name":"a","status":"succeeded","artifacts":0,"mapItemIdentity":"a","mapItemDigest":"sha256:28e5fa5038e7e3f7288c4dee0ea5027f85f5b588768f76227db47b3a8e626650"},
+  {"branch":2,"name":"z","status":"succeeded","artifacts":0,"mapItemIdentity":"z","mapItemDigest":"sha256:6e8a4b5a85eab2907dcb6018210080150caddf4e6414e7154185365958d4973b"}
+],"mapResults":[
+  {"identity":"a","digest":"sha256:28e5fa5038e7e3f7288c4dee0ea5027f85f5b588768f76227db47b3a8e626650","branch":1,"status":"succeeded","outputs":{"done":true},"integrity":"derived"},
+  {"identity":"z","digest":"sha256:6e8a4b5a85eab2907dcb6018210080150caddf4e6414e7154185365958d4973b","branch":2,"status":"succeeded","outputs":{"done":true},"integrity":"derived"}
+]}

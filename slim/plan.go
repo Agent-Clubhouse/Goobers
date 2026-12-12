@@ -18,6 +18,8 @@ import (
 // Plan is the fully resolved, inspectable graph shared by both readers.
 type Plan struct {
 	Name, Start, Foreman string
+	Item                 string
+	Capacity             int
 	Trigger              *Trigger
 	Stages               []Stage
 	Roles                map[string]Role
@@ -35,20 +37,21 @@ type Role struct {
 // Empty Next completes. An ordinary task never continues on failure unless
 // its Failure edge explicitly handles that result.
 type Stage struct {
-	Name, Role, Prompt, Next, Failure string
-	Command                           []string
-	ResultFile                        string
-	Expected                          []string
-	Inputs                            map[string]string
-	Produces                          []string
-	Needs                             Resources
-	Attempts, InfraAttempts           int
-	Delay, Timeout                    time.Duration
-	ReplaySafe, Delegated             bool
-	Check                             *Check
-	Question                          *Question
-	Choices                           []Choice
-	Group                             *Group
+	Name, Role, Prompt, Next, Failure, Child string
+	Publish                                  string
+	Command                                  []string
+	ResultFile                               string
+	Expected                                 []string
+	Inputs                                   map[string]string
+	Produces                                 []string
+	Needs                                    Resources
+	Attempts, InfraAttempts                  int
+	Delay, Timeout                           time.Duration
+	ReplaySafe, Delegated                    bool
+	Check                                    *Check
+	Question                                 *Question
+	Choices                                  []Choice
+	Group                                    *Group
 }
 
 // Check reads a stage-qualified number, or the last status.
@@ -68,10 +71,10 @@ type Question struct {
 
 // Group freezes a map roster or a static set of scratch checks on entry.
 type Group struct {
-	Arms, Optional, Selected []string
-	Roster                   []byte
-	Width                    int
-	Policy                   string
+	Arms, Optional []string
+	Source         string
+	Width          int
+	Policy         string
 }
 
 // Resources are attested by the operator, never supplied by a polling client.
@@ -244,6 +247,9 @@ func (p Plan) uncovered(consumer, ref string) string {
 
 func (p Plan) checkStage(s Stage, add func(string, string)) {
 	n := s.Name
+	if s.Publish != "" && (p.Item == "" || !slices.Contains(s.Needs.Grants, s.Publish) || !slices.Contains([]string{"push", "draft", "enqueue", "close"}, s.Publish)) {
+		add(n, "declare item and approved publication action")
+	}
 	if s.Attempts < 0 || s.Attempts > 100 || s.Delay < 0 || s.Timeout < 0 || p.Visits < 0 || p.Visits > 1000 {
 		add(n, "invalid bounds")
 	}
@@ -257,7 +263,7 @@ func (p Plan) checkStage(s Stage, add func(string, string)) {
 		add(n, "declare actor and answers")
 	}
 	if g := s.Group; g != nil {
-		if _, err := g.freeze(); err != nil {
+		if _, err := g.freeze(nil); err != nil {
 			add(n, err.Error())
 		}
 	}

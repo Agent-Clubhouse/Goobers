@@ -147,4 +147,4 @@ type Claim struct {
 }
 
 // Effect records intent before attempting any external change.
-type Effect struct{ ID, Action, Head, Receipt string }
+type Effect struct{ ID, Action, Item, Base, Head, Receipt string }

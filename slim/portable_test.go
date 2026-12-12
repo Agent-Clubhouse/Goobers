@@ -351,7 +351,8 @@ func TestReplaySafeLoss(t *testing.T) {
 	f.terminal("completed")
 }
 
-func revisions(t *testing.T) (string, string, string) {
+func revisions(t *testing.T) (string, string, string) { _, b, h1, h2 := repo(t); return b, h1, h2 }
+func repo(t *testing.T) (string, string, string, string) {
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		cmd := exec.Command("git", args...)
@@ -370,7 +371,7 @@ func revisions(t *testing.T) (string, string, string) {
 		git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", name)
 		return git("rev-parse", "HEAD")
 	}
-	return commit("B"), commit("H1"), commit("H2")
+	return dir, commit("B"), commit("H1"), commit("H2")
 }
 
 func TestP06Recovery(t *testing.T) {
