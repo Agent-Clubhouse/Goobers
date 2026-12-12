@@ -1,0 +1,23 @@
+apiVersion: goobers.dev/v1alpha1
+kind: Workflow
+dslVersion: "2.0"
+metadata: {name: probe}
+spec:
+  gaggle: demo
+  triggers: [{type: manual}]
+  start: inspect
+  tasks:
+    - name: inspect
+      type: deterministic
+      goal: Identify Git.
+      run: {command: [git, --version], workspace: scratch}
+      next: check
+    - name: record
+      type: deterministic
+      goal: Confirm the tool is still available.
+      run: {command: [git, --version], workspace: scratch}
+  gates:
+    - name: check
+      evaluator: automated
+      automated: {check: status-equals, params: {equals: success}}
+      branches: {pass: record, fail: "@abort"}
