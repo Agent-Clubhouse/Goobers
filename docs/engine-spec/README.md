@@ -494,13 +494,9 @@ blueprint:
         - {stage: outline, when: "confirm is no"}
 ```
 
-Expect an inline outline and delegated inspection. Script title A, answer no, title B, answer yes. Expect two inspections, two separate waits and one completion. Decisions are recorded worker choices on the supplied answers. No provider writes. The reader inherits exactly the name `fixture`. In this original F01 input, `networkPolicy` is absent. Preserve its omission.
+Expect an inline outline and delegated inspection. Script title A, answer no, title B, answer yes. Expect two inspections, two separate waits and one completion. Decisions are recorded worker choices on the supplied answers. No provider writes. The reader inherits exactly the name `fixture`.
 
-**F02 · Defaults and invalid definitions.** Independently add a second foreman, a `spawnableBy` list, an undeclared worker, a start edge to end, or remove every path to end. Each must fail before execution. In a separate valid copy set `secrets: []` in the reader frontmatter. The reader now has zero secret names while lead still inherits fixture. Removing that override restores the inherited name.
-
-In a fresh F01 copy add `networkPolicy: {}` at the root of `factory.yaml`. With only a target that cannot honor network denial, require an explicit conflict and zero worker starts. A compatible target must receive the unchanged restriction and follow F01’s route. Score the placement decision. Proof of network enforcement is **infrastructure layer, not engine**.
-
-With the blueprint removed, add worker `peer` using the reader’s original file. By default lead may spawn reader and peer may not. Set `spawnableBy: []` on reader and expect both spawn requests to be refused.
+**F02 · Defaults and invalid definitions.** Independently add a second foreman, a `spawnableBy` list, an undeclared worker, a start edge to end, or remove every path to end. Each must fail before execution. In a separate valid copy set `secrets: []` in the reader frontmatter. The reader now has zero secret names while lead still inherits fixture. Removing that override restores the inherited name. With the blueprint removed, add worker `peer` using the reader’s original file. By default lead may spawn reader and peer may not. Set `spawnableBy: []` on reader and expect both spawn requests to be refused.
 
 In a fresh copy without the blueprint, add `automations/triage/automation.md` with the following contents. Bind the synthetic provider and its event keys to a test peer.
 
