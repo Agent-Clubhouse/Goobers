@@ -369,7 +369,7 @@ func ImportSnapshotFromRepository(ctx context.Context, destination, source strin
 	if source == "" || strings.HasPrefix(source, "-") || strings.ContainsAny(source, "\x00\r\n") {
 		return fmt.Errorf("invalid recovery overflow source repository")
 	}
-	if !sameRecoveryRepository(destination, source) {
+	if !sameRecoveryRepository(ctx, destination, source) {
 		// --no-tags/--no-write-fetch-head for the same reason FetchCurrentBase
 		// uses them: this must leave FETCH_HEAD and the tag namespace of an
 		// operator's checkout untouched.
@@ -391,22 +391,46 @@ func ImportSnapshotFromRepository(ctx context.Context, destination, source strin
 	return nil
 }
 
-func sameRecoveryRepository(a, b string) bool {
-	left, err := filepath.EvalSymlinks(a)
+func sameRecoveryRepository(ctx context.Context, a, b string) bool {
+	if left, ok := canonicalRecoveryCommonDir(ctx, a); ok {
+		if right, ok := canonicalRecoveryCommonDir(ctx, b); ok {
+			return left == right
+		}
+	}
+	left, err := canonicalRecoveryPath(a)
 	if err != nil {
 		return false
 	}
-	right, err := filepath.EvalSymlinks(b)
-	if err != nil {
-		return false
-	}
-	left, err = filepath.Abs(left)
-	if err != nil {
-		return false
-	}
-	right, err = filepath.Abs(right)
+	right, err := canonicalRecoveryPath(b)
 	if err != nil {
 		return false
 	}
 	return left == right
+}
+
+func canonicalRecoveryCommonDir(ctx context.Context, repository string) (string, bool) {
+	var output snapshotPathOutput
+	if err := recoveryGit(ctx, repository, &output, "rev-parse", "--git-common-dir"); err != nil {
+		return "", false
+	}
+	commonDir := strings.TrimSpace(output.String())
+	if commonDir == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(repository, commonDir)
+	}
+	resolved, err := canonicalRecoveryPath(commonDir)
+	if err != nil {
+		return "", false
+	}
+	return resolved, true
+}
+
+func canonicalRecoveryPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
 }

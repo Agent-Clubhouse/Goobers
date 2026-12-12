@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -203,18 +202,25 @@ func currentRecoveryClaim(ctx context.Context, ledger claimsclient.Ledger, runID
 }
 
 func prepareClaimedRecovery(ctx context.Context, layout instance.Layout, directory, runID, path string, registry *journal.RegistryScrubber) (string, error) {
-	record, err := recovery.ReadRetainedRecord(path)
+	record, overflow, err := readRecoveryEntryWithTier(path)
 	if err != nil {
 		return "", err
 	}
 	if !time.Now().Before(record.RetainUntil) {
 		return "", fmt.Errorf("recovery retention deadline has expired")
 	}
-	archive := filepath.Join(filepath.Dir(path), recovery.BundleFileName)
-	if err := recovery.ImportSnapshotBundle(ctx, directory, archive, record, 512<<20); err != nil {
+	var cfg *instance.Config
+	if overflow {
+		cfg, err = instance.LoadConfig(layout.ConfigFile())
+		if err != nil {
+			return "", err
+		}
+	}
+	const maxRecoveryBytes = 512 << 20
+	if err := importRecoveryObjects(ctx, layout, cfg, directory, path, record, overflow, maxRecoveryBytes); err != nil {
 		return "", err
 	}
-	prepared, err := recovery.FindPreparedRestore(ctx, directory, record, runID, 512<<20)
+	prepared, err := recovery.FindPreparedRestore(ctx, directory, record, runID, maxRecoveryBytes)
 	if err != nil || prepared != "" {
 		return prepared, err
 	}
