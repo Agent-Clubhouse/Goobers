@@ -4,13 +4,14 @@
 
 **Summary.** Give a team one reviewable description of how work gets selected, done, checked and handed back. Move that description between a laptop and a worker pool without changing what constitutes success, who can approve, what can be written or how to recover. An operator must be able to answer “Why did it do that, what changed, and is it safe to retry?” even after a crash. A useful first demonstration takes one synthetic issue to a reviewed draft PR, survives a lost response, then explains why a second issue stopped.
 
-[Portable contract](#2-portable-contract) · [Runner choices](#4-runner-choices) · [Format comparison](#5-which-public-formats-travel) · [Compatibility](#6-goobers-compatibility-profile) · [Local](#7-local-runner-profile) · [Cloud](#8-cloud-runner-profile) · [Acceptance suite](#9-black-box-acceptance-suite)
+[Portable contract](#2-portable-contract) · [Runner choices](#4-runner-choices) · [Format comparison](#5-open-factory-and-goobers) · [Compatibility](#6-goobers-compatibility-profile) · [Local](#7-local-runner-profile) · [Cloud](#8-cloud-runner-profile) · [Acceptance suite](#9-black-box-acceptance-suite)
+
+**Authoring candidate.** Warp's [Open Factory Spec v0.1](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/SPEC.md) on GitHub for new factories, with a reader for existing Goobers definitions. Section 5 identifies where additional execution guarantees are needed.
 
 **Decisions for the user**
 
-1. Which format should authors start with? I recommend Warp's Open Factory Spec v0.1 for new factories, with explicit requirements for operations outside its vocabulary and a compatibility reader for Goobers. Please confirm whether “GitHub YAML” means GitHub Agentic Workflows, plain Actions workflows, Copilot agent profiles, or a combination. Section 5 separates them.
-2. Should the product promise full unattended local operation, or will offline validation, simulation and single runs suffice locally? I recommend option A below when replacing existing instances. Choose C for a cloud-first pilot if reduced local operation is acceptable. Choose B if independent codebases are themselves a goal.
-3. Must a replacement take over live runs in place? I recommend a reversible, drained handover with retained history. Live takeover needs separate proof for every kind of pending work. No choice here authorizes migration, deployment, spending, publication or landing.
+1. Should the product promise full unattended local operation, or will offline validation, simulation and single runs suffice locally? I recommend option A below when replacing existing instances. Choose C for a cloud-first pilot if reduced local operation is acceptable. Choose B if independent codebases are themselves a goal.
+2. Must a replacement take over live runs in place? I recommend a reversible, drained handover with retained history. Live takeover needs separate proof for every kind of pending work. No choice here authorizes migration, deployment, spending, publication or landing.
 
 ## 1. Product boundary
 
@@ -93,24 +94,22 @@ These are alternatives for the user. They do not constrain how a conforming runn
 
 **Recommendation.** Choose A for a replacement. Prove one complete job locally, then the identical job on an isolated multi-worker test target with induced failures before adding more connectors. Keep the option of a thin cloud runner on open-source durable orchestration. Treat worker placement, storage and operator access as deployment concerns. If the user favors two independent experiments, choose B and compare them with the same blind test inputs and outcome rules. Do not maintain two products merely to evaluate two authoring formats.
 
-## 5. Which public formats travel
+## 5. Open Factory and Goobers
 
-### 5.1 Identify the references
+### 5.1 Public authoring reference
 
-- **Warp — [Open Factory Spec (v0.1)](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/SPEC.md)** and the corresponding [JSON Schemas, draft 2020-12](https://github.com/warpdotdev/open-factory-spec/tree/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/schemas). This is the direct match. Its file version is the string `"0.1"`. [Warp's hosted Factory definition as code](https://docs.warp.dev/factories/factory-as-code/) documents `v1alpha1` and the compatible alias `v1alpha2` for that service. Do not substitute those identifiers for the open version.
-- **GitHub — likely [GitHub Agentic Workflows](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-github-agentic-workflows)**, [generally available since 28 October 2026](https://blog.github.com/changelog/2026-10-28-github-agentic-workflows-generally-available/). Use [gh-aw v1.4.8](https://github.com/github/gh-aw/releases/tag/v1.4.8) as a reproducible tool release and its [frontmatter schema](https://raw.githubusercontent.com/github/gh-aw/v1.4.8/pkg/parser/schemas/main_workflow_schema.json) as the comparison point. The release number identifies the tool. There is no single verified versioned “GitHub YAML standard for workflows and agents”. The [workflow source](https://github.github.com/gh-aw/reference/workflow-structure/) is Markdown with YAML frontmatter, compiled to Actions YAML. The [Lock File Header Specification](https://github.github.com/gh-aw/specs/lock-file-header-specification/) is a separate 1.0.0 working draft with metadata `v4` and manifest `1`.
-- **Also plausible** are [Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) for plain YAML and GitHub Copilot's [Custom agents configuration](https://docs.github.com/en/copilot/reference/custom-agents-configuration) for agent profiles. Both are rolling references observed 11 December 2026. I found no mandatory numeric document version for either. An agent profile alone defines no workflow. Preserve these distinctions pending confirmation.
+**Warp — [Open Factory Spec (v0.1)](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/SPEC.md)** and the corresponding [JSON Schemas, draft 2020-12](https://github.com/warpdotdev/open-factory-spec/tree/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/schemas). Its file version is the string `"0.1"`. [Warp's hosted Factory definition as code](https://docs.warp.dev/factories/factory-as-code/) documents `v1alpha1` and the compatible alias `v1alpha2` for that service. Do not substitute those identifiers for the open version.
 
 ### 5.2 Crosswalk and limits
 
-| Portable concern | Goobers | Open Factory 0.1 | GitHub formats |
-| --- | --- | --- | --- |
-| Scope and roles | Instance, gaggle, project/backlog, Goober and instructions | Factory repositories, defaults, workers, skills, one foreman | Repository context and imported agent profiles. Shared tools and instructions can travel by pinned reference. |
-| Triggers | Manual, schedules, backlog, signals and webhooks | Automations aimed at a worker or blueprint stage, UTC schedules and webhook declarations | `on`, event filters, schedules, dispatch, concurrency and reusable workflows. GitHub event identity needs a provider binding elsewhere. |
-| Graph | Tasks, coded and reviewer gates, human decisions, explicit repair loops, parallel joins and maps | Optional blueprint with nested scopes, prompts, ordered semantic routes and human questions | Agentic workflow instructions plus Actions jobs, `needs`, conditions, matrices and steps. Dependency order does not encode an arbitrary cyclic repair graph. |
-| Execution | Harness, model, workspace, grants, policy actions, resource floor | Worker settings, runner references, repositories, named secrets, MCP and network policy | Engine, tools, MCP, `runs-on`, jobs, token permissions and environments. Labels require an actual matching host. |
-| Results and writes | Scalar bindings, versioned verdicts, artifacts, revision handoff, separately authorized mutations | Prose inputs/outputs and gate answers. Require an explicit contract for machine-checked data and writes. | Actions outputs/artifacts and [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) describe bounded proposed writes. Keep the allowed action, target, quota, validation and approval. |
-| Reliability | Leases, pinning, protected handoffs, repair budgets, deduplication, intervention, journal and recovery | File validity, delegation and routing leave these operational guarantees to the runtime | Actions supplies job history and execution controls. Concurrency groups, re-runs and lock files alone do not establish item ownership, safe effect replay or portable live history. |
+| Portable concern | Goobers | Open Factory 0.1 |
+| --- | --- | --- |
+| Scope and roles | Instance, gaggle, project/backlog, Goober and instructions | Factory repositories, defaults, workers, skills, one foreman |
+| Triggers | Manual, schedules, backlog, signals and webhooks | Automations aimed at a worker or blueprint stage, UTC schedules and webhook declarations |
+| Graph | Tasks, coded and reviewer gates, human decisions, explicit repair loops, parallel joins and maps | Optional blueprint with nested scopes, prompts, ordered semantic routes and human questions |
+| Execution | Harness, model, workspace, grants, policy actions, resource floor | Worker settings, runner references, repositories, named secrets, MCP and network policy |
+| Results and writes | Scalar bindings, versioned verdicts, artifacts, revision handoff, separately authorized mutations | Prose inputs/outputs and gate answers. Require an explicit contract for machine-checked data and writes. |
+| Reliability | Leases, pinning, protected handoffs, repair budgets, deduplication, intervention, journal and recovery | File validity, delegation and routing leave these operational guarantees to the runtime |
 
 **Open Factory interpretation.** Read one UTF-8 `factory.yaml` with `schemaVersion`, `name`, `repositories` and `workerDefaults`. Choose exactly one default `model` or `harness`. Each `workers/<id>/worker.md` carries fenced YAML and raw instructions. The path identifies the worker. Require exactly one `workerRole: foreman`. Check repository and runner references, disambiguate multiple forges, respect deferred repositories and include required ones. Local worker skills win over shared skills. Accept namespaced `x-` extensions where allowed. Report unrecognized required behavior before execution.
 
@@ -118,16 +117,12 @@ Apply defaults, worker settings, then permitted automation overrides. Secret lis
 
 In a blueprint the foreman owns the root. Each scope starts at a sibling stage. A leaf has a prompt or contained prompt file. A group has its own start and stages. Names are unique across scopes and exclude slash, `start`, `end` and `foreman`. Edges stay among siblings or finish the scope at `end`. Entry cannot be `end`. Every scope must be able to finish. Retain disconnected stages that may have direct entries. Honor inline execution for the same worker and child dispatch for another. Refuse cyclic worker containment, a nested foreman or `spawnableBy` with a blueprint. Without a blueprint, respect spawn allowlists, including an empty list. Evaluate conditional choices in order and record the worker's judgments. Process human gates in order and validate replies. An automation must have triggers, may name a worker or a stage, and cannot override execution settings when targeting a stage. Keep optional scoring and benchmark resources distinct from admission. These are [open blueprint semantics](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/docs/blueprints.md).
 
-**GitHub interpretation.** Preserve source `.github/workflows/<name>.md` with its fenced YAML and instruction body separately from generated `<name>.lock.yml`. Preserve `on` as a field name. Resolve [agent imports](https://github.github.com/gh-aw/reference/copilot-custom-agents/) from `.github/agents/` with pinned identities. Preserve the agent description, prompt, model, tool allowlist, target and applicable MCP bindings. Omitted tools can enable all available tools in a Copilot profile. An empty list disables them. Require explicit review of any widening. Distinguish read-only agent access from the authority needed by approved output handlers. Map supported event payloads, IDs, repository, revision, conditions, rate limits, environment approval, secrets and output restrictions. Refuse unresolved expressions, untrusted imports, incompatible actions or missing enforcement. A plain `.yml` or `.yaml` Actions file is another input format. Never execute an uploaded lock or arbitrary action just to inspect it.
-
-**Portability gain.** Teams can reuse reviewed roles, familiar triggers, CI job boundaries and limited effect declarations. They can produce a GitHub review artifact for the supported subset. GitHub expression evaluation, hosted identity, environments and marketplace actions need explicit bindings. Do not claim unrestricted Actions emulation. A portable runner should explain exactly which features would be lost on export.
-
 ### 5.3 Authoring decision
 
 | Option | Benefit | Cost and compatibility |
 | --- | --- | --- |
 | Keep Goobers YAML as primary | Highest fidelity for existing jobs, explicit edges and evidence | Heavy setup, duplicated declarations, product-specific commands and limited interchange |
-| Open Factory as primary, GitHub interchange, Goobers compatibility | Strong portability for roles and common graphs. A single worker or automation stays small. | Foreman-driven choices and prose cannot replace deterministic checks, exclusive claims or typed effects. Unsupported translations must block. |
+| Open Factory as primary, Goobers compatibility reader | Strong portability for roles and common graphs. A single worker or automation stays small. | Foreman-driven choices and prose cannot replace deterministic checks, exclusive claims or typed effects. Unsupported translations must block. |
 | New minimal syntax for jobs, inputs, checks and outcomes | Can make a one-step deterministic job especially easy and avoid a mandatory foreman | Creates another dialect to learn, version, translate and maintain. No independent ecosystem by default. |
 
 **Recommendation, pending choice.** Prefer the second. Keep portable operations in the open vocabulary. Where a factory requires a typed check, claim, repair limit, fan-out, provenance rule or guarded write, bind a versioned, explicitly required execution policy to the factory revision. A namespaced extension can advertise that policy. Another reader may ignore an extension, so never export such a graph as safe for a generic runtime. Offer a read-only preview or refuse runnable export unless the recipient acknowledges every requirement. An unchanged legacy definition can remain its own authoritative input. Avoid a third authoring language until real cases demonstrate a need.
@@ -270,7 +265,7 @@ Each runner supplies a thin test adapter. The fixture describes behavior, indepe
 
 Unless specified, use factory **mill**, project **demo/offline**, base **B**, item **7** open and eligible, actor **operator**, reviewer **reader** distinct from writer **maker**, no ambient grants and one available slot. Bind symbolic revisions B, H1 and H2 to three distinct fixture commits. A named check succeeds with no outputs unless scripted. Default new requests use fresh keys. Grant exactly the actions needed for each stated happy path, then remove the named prerequisite for negative tests. Unlisted external calls fail the test. A refused start or validation has zero task starts and zero writes. A terminal run has one terminal fact and no remaining executable work. Compare event order within a branch and causal order across branches. Ignore generated IDs, clock origins and cosmetic wording, but preserve equality, durations, counts, labels, decisions, bytes and relative order. Use a 60-second observation deadline per local scenario excluding explicitly simulated waits. An unobserved outcome is inconclusive, never a pass.
 
-**Coverage.** P applies to every execution runner. E covers engineering and advanced graph features. S covers continuous operation. L and C test specific runner guarantees. F tests public formats if selected. G tests the Goobers compatibility surface directly. Compare old and new on G and every representable P/E/S case. Where the old target lacks the feature or differs from a proposed improvement, record its actual refusal or discrepancy separately. An unsupported case requires a demonstrated preflight refusal, never a silent skip. Report each case, target/version, observed evidence, discrepancy and pass/fail/unsupported/unverified. A replacement requires all cases used by its existing workflows and instances. Validate both source and target before cutover.
+**Coverage.** P applies to every execution runner. E covers engineering and advanced graph features. S covers continuous operation. L and C test specific runner guarantees. F tests Open Factory support. G tests the Goobers compatibility surface directly. Compare old and new on G and every representable P/E/S case. Where the old target lacks the feature or differs from a proposed improvement, record its actual refusal or discrepancy separately. An unsupported case requires a demonstrated preflight refusal, never a silent skip. Report each case, target/version, observed evidence, discrepancy and pass/fail/unsupported/unverified. A replacement requires all cases used by its existing workflows and instances. Validate both source and target before cutover.
 
 ### 9.2 Portable execution
 
@@ -390,26 +385,5 @@ blueprint:
 ```
 
 Expect an inline outline and delegated inspection. Script title A, answer no, title B, answer yes. Expect two inspections, two separate waits and one completion. Decisions are recorded worker choices on the supplied answers. No provider writes. **F02** Independently add a second foreman, a `spawnableBy` list, an undeclared worker, a start edge to end, or remove every path to end. Each must fail before execution. Empty worker secrets must clear inherited ones.
-
-**F03 · GitHub candidate.** Save as `.github/workflows/summarize.md` in the offline fixture. Inspect only. Use a fake opened event on issue 7 and a recording output handler.
-
-```markdown
----
-name: Summarize the request
-on:
-  issues:
-    types: [opened]
-permissions:
-  contents: read
-  issues: read
-engine: copilot
-safe-outputs:
-  add-comment:
-    max: 1
----
-Summarize the new issue in one comment.
-```
-
-Expect an issue-opened entry, read-only issue/content permissions for the worker and at most one authorized comment on the driving issue. Attempt a second comment and a close. Both must be refused. An edited event triggers nothing. A runner lacking isolated output enforcement must refuse runnable import. **F04** Load a Copilot profile with description “Inspect titles”, body “Read the title.” and `tools: []`. Compare omission of tools. First grants no tools, second reports the potentially broader default and requires an explicit mapping. A plain Actions job with an unresolved required environment approval cannot be exported as an unconditional task.
 
 **Release evidence.** A format-schema check proves shape only. Require separate execution evidence per promised profile, a comparison of external effects, recovery and refusal results on the exact candidate, full local project checks and independent review before landing. No test here authorizes live provider changes.
