@@ -198,53 +198,15 @@ func readFactory(dir string) (Plan, error) {
 		return Plan{}, errors.New("require Open Factory 0.1, model, repositories and stage start")
 	}
 	p := Plan{Name: f.Name, Start: bp.Start.To, Roles: map[string]Role{}, Visits: 2}
-	workers, err := root.Open("workers")
+	for _, repo := range f.Repositories {
+		if repo.Owner == "" || repo.Name == "" {
+			return Plan{}, errors.New("missing repository identity")
+		}
+		p.Repositories = append(p.Repositories, repo.Owner+"/"+repo.Name)
+	}
+	foreman, err := f.readWorkers(root, p.Roles)
 	if err != nil {
 		return Plan{}, err
-	}
-	entries, err := workers.ReadDir(-1)
-	_ = workers.Close()
-	if err != nil {
-		return Plan{}, err
-	}
-	foreman := ""
-	for _, entry := range entries {
-		name := entry.Name()
-		raw, err := file(root, filepath.Join("workers", name, "worker.md"))
-		if err != nil {
-			return Plan{}, err
-		}
-		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		text, ok := strings.CutPrefix(text, "---\n")
-		front, body, end := strings.Cut(text, "\n---\n")
-		if !ok || !end {
-			return Plan{}, fmt.Errorf("%s: malformed worker frontmatter", name)
-		}
-		var w worker
-		if err := single([]byte(front), &w); err != nil {
-			return Plan{}, fmt.Errorf("%s: %w", name, err)
-		}
-		if w.WorkerRole == "foreman" {
-			if foreman != "" {
-				return Plan{}, errors.New("multiple foremen")
-			}
-			foreman = name
-		}
-		if w.Model == "" {
-			w.Model = f.Defaults.Model
-		}
-		if w.Secrets == nil {
-			w.Secrets = f.Defaults.Secrets
-		}
-		for _, secret := range w.Secrets {
-			if !slices.Contains(f.Secrets, secret) {
-				return Plan{}, fmt.Errorf("%s: undeclared secret name", name)
-			}
-		}
-		if bp.Stages != nil && w.SpawnableBy != nil {
-			return Plan{}, errors.New("spawnableBy forbidden in blueprint")
-		}
-		p.Roles[name] = Role{Model: w.Model, Instructions: body, Secrets: w.Secrets, SpawnableBy: w.SpawnableBy}
 	}
 	if foreman == "" || (bp.Stages != nil && bp.Worker != foreman) {
 		return Plan{}, errors.New("root must name the sole foreman")
@@ -272,30 +234,18 @@ func (s stageSpec) lower(root *os.Root, name, lead string) ([]Stage, error) {
 	if task.Role == "" {
 		return nil, errors.New("worker required")
 	}
-	switch prompt := s.Prompt.(type) {
-	case string:
-		task.Prompt = prompt
-	case map[string]any:
-		path, ok := prompt["file"].(string)
-		if !ok || len(prompt) != 1 {
-			return nil, errors.New("invalid prompt reference")
-		}
-		b, err := file(root, path)
-		if err != nil {
-			return nil, err
-		}
-		task.Prompt = string(b)
+	prompt, err := s.prompt(root)
+	if err != nil {
+		return nil, err
 	}
-	if task.Prompt == "" {
-		return nil, errors.New("missing prompt")
-	}
+	task.Prompt = prompt
 	var tail []Stage
 	var decision Stage
 	decision.Name = name + "/route"
 	decision.Role = lead
 	switch s.To.Kind {
 	case yaml.ScalarNode:
-		if s.To.Value == "" || strings.Contains(s.To.Value, "/") {
+		if s.To.Value == "" || strings.Contains(s.To.Value, "/") || strings.HasPrefix(s.To.Value, "@") {
 			return nil, errors.New("invalid edge")
 		}
 		if s.To.Value != "end" {
@@ -307,7 +257,7 @@ func (s stageSpec) lower(root *os.Root, name, lead string) ([]Stage, error) {
 			return nil, err
 		}
 		for _, e := range edges {
-			if e.Stage == "" || strings.Contains(e.Stage, "/") || e.When == "" {
+			if e.Stage == "" || strings.Contains(e.Stage, "/") || e.When == "" || strings.HasPrefix(e.Stage, "@") {
 				return nil, errors.New("invalid semantic edge")
 			}
 			if e.Stage == "end" {
@@ -413,4 +363,79 @@ func (c *Controller) Receive(provider, event, key string, fields map[string]stri
 		_, err = s.submit(c.now(), provider, "automation/"+key, string(b))
 		return err
 	})
+}
+
+func (f factory) readWorkers(root *os.Root, roles map[string]Role) (string, error) {
+	bp := f.Blueprint
+	workers, err := root.Open("workers")
+	if err != nil {
+		return "", err
+	}
+	entries, err := workers.ReadDir(-1)
+	_ = workers.Close()
+	if err != nil {
+		return "", err
+	}
+	foreman := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		raw, err := file(root, filepath.Join("workers", name, "worker.md"))
+		if err != nil {
+			return "", err
+		}
+		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		text, ok := strings.CutPrefix(text, "---\n")
+		front, body, end := strings.Cut(text, "\n---\n")
+		if !ok || !end {
+			return "", fmt.Errorf("%s: malformed worker frontmatter", name)
+		}
+		var w worker
+		if err := single([]byte(front), &w); err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		if w.WorkerRole == "foreman" {
+			if foreman != "" {
+				return "", errors.New("multiple foremen")
+			}
+			foreman = name
+		}
+		if w.Model == "" {
+			w.Model = f.Defaults.Model
+		}
+		if w.Secrets == nil {
+			w.Secrets = f.Defaults.Secrets
+		}
+		for _, secret := range w.Secrets {
+			if !slices.Contains(f.Secrets, secret) {
+				return "", fmt.Errorf("%s: undeclared secret name", name)
+			}
+		}
+		if bp.Stages != nil && w.SpawnableBy != nil {
+			return "", errors.New("spawnableBy forbidden in blueprint")
+		}
+		roles[name] = Role{Model: w.Model, Instructions: body, Secrets: w.Secrets, SpawnableBy: w.SpawnableBy}
+	}
+	return foreman, nil
+}
+
+func (s stageSpec) prompt(root *os.Root) (string, error) {
+	var text string
+	switch prompt := s.Prompt.(type) {
+	case string:
+		text = prompt
+	case map[string]any:
+		path, ok := prompt["file"].(string)
+		if !ok || len(prompt) != 1 {
+			return "", errors.New("invalid prompt reference")
+		}
+		b, err := file(root, path)
+		if err != nil {
+			return "", err
+		}
+		text = string(b)
+	}
+	if text == "" {
+		return "", errors.New("missing prompt")
+	}
+	return text, nil
 }

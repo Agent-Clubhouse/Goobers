@@ -58,46 +58,50 @@ func (c *Controller) Handler(peers []Peer) http.Handler {
 			http.Error(w, "invalid message", http.StatusBadRequest)
 			return
 		}
-		var answer any
-		switch {
-		case !who.Operator && r.URL.Path == "/pull":
-			answer, err = c.Pull(who.Name, who.Offer)
-		case !who.Operator && r.URL.Path == "/confirm":
-			err = c.Confirm(who.Name, m.Key, m.Token)
-		case !who.Operator && r.URL.Path == "/complete":
-			err = c.Complete(who.Name, m.Key, m.Token, m.Result)
-		case who.Operator && r.URL.Path == "/submit":
-			var run *Run
-			run, err = c.Submit(who.Name, m.Key, m.Payload)
-			if err == nil {
-				answer = run.ID
-			}
-		case who.Operator && r.URL.Path == "/events":
-			var run *Run
-			run, err = c.Inspect(m.Key)
-			if err == nil {
-				if m.After < 0 || m.After > len(run.Events) {
-					http.Error(w, "invalid cursor", http.StatusBadRequest)
-					return
-				}
-				answer = run.Events[m.After:min(m.After+100, len(run.Events))]
-			}
-		case who.Operator && r.URL.Path == "/decide":
-			m.Decision.Actor = who.Name
-			err = c.Decide(m.Key, m.Decision)
-		case who.Operator && r.URL.Path == "/cancel":
-			err = c.Cancel(m.Key, m.Token, m.Payload)
-		default:
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(answer)
+		c.route(w, r, who, m)
 	})
+}
+func (c *Controller) route(w http.ResponseWriter, r *http.Request, who Peer, m message) {
+	var err error
+	var answer any
+	switch {
+	case !who.Operator && r.URL.Path == "/pull":
+		answer, err = c.Pull(who.Name, who.Offer)
+	case !who.Operator && r.URL.Path == "/confirm":
+		err = c.Confirm(who.Name, m.Key, m.Token)
+	case !who.Operator && r.URL.Path == "/complete":
+		err = c.Complete(who.Name, m.Key, m.Token, m.Result)
+	case who.Operator && r.URL.Path == "/submit":
+		var run *Run
+		run, err = c.Submit(who.Name, m.Key, m.Payload)
+		if err == nil {
+			answer = run.ID
+		}
+	case who.Operator && r.URL.Path == "/events":
+		var run *Run
+		run, err = c.Inspect(m.Key)
+		if err == nil {
+			if m.After < 0 || m.After > len(run.Events) {
+				http.Error(w, "invalid cursor", http.StatusBadRequest)
+				return
+			}
+			answer = run.Events[m.After:min(m.After+100, len(run.Events))]
+		}
+	case who.Operator && r.URL.Path == "/decide":
+		m.Decision.Actor = who.Name
+		err = c.Decide(m.Key, m.Decision)
+	case who.Operator && r.URL.Path == "/cancel":
+		err = c.Cancel(m.Key, m.Token, m.Payload)
+	default:
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // Client is an authenticated pull client. Plain HTTP is loopback only.

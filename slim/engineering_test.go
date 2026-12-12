@@ -29,6 +29,7 @@ func (p *forge) Write(e slim.Effect) (string, error) {
 	p.writes = append(p.writes, e)
 	receipt := map[string]string{"push": "branch", "draft": "31", "enqueue": "queued", "close": "closed"}[e.Action]
 	if e.Action == "draft" {
+		e.Receipt = receipt
 		b, err := json.Marshal(e)
 		if err != nil {
 			return "", err
@@ -53,14 +54,19 @@ func (p *forge) Lookup(e slim.Effect) (string, error) {
 		return "", err
 	}
 	var stored slim.Effect
-	if json.Unmarshal(b, &stored) != nil || stored != e {
+	if err := json.Unmarshal(b, &stored); err != nil {
+		return "", err
+	}
+	e.Receipt = stored.Receipt
+	if stored != e {
 		return "", errors.New("different intent")
 	}
-	return "31", nil
+	return stored.Receipt, nil
 }
 func publication(t *testing.T, base, head string, eligible bool, actions ...string) (*fixture, *forge) {
 	p := graph(slim.Stage{Name: "maker", Next: "review"}, slim.Stage{Name: "review", Next: "test", Inputs: map[string]string{"head": "maker.head", "base": "maker.base"}}, slim.Stage{Name: "test", Next: actions[0], Inputs: map[string]string{"head": "maker.head"}})
 	p.Item = item
+	p.Reviewer = "reader"
 	for i, a := range actions {
 		s := slim.Stage{Name: a, Publish: a, Needs: slim.Resources{Grants: []string{a}}, Inputs: map[string]string{"head": "maker.head"}}
 		if i+1 < len(actions) {
@@ -160,7 +166,7 @@ func TestE03(t *testing.T) {
 		case "missing review":
 			p.evidence.Approved = false
 		case "wrong reviewer":
-			p.evidence.Reviewer = "maker"
+			p.evidence.Reviewer = "unauthorized"
 		case "unresolved findings":
 			p.evidence.Findings = 1
 		case "merged", "evicted":
@@ -307,7 +313,7 @@ func TestE07(t *testing.T) {
 			j := f.pull("group")
 			equal(t, j.Arm, arm)
 			if arm == "z" {
-				tc.source = ""
+				tc.source = `{"schemaVersion":1,"items":[]}`
 				f.restart()
 				f.pull("")
 			}

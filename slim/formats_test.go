@@ -38,6 +38,7 @@ func TestF01(t *testing.T) {
 		}))
 		job = f.pull("inspect")
 		equal(t, job.Stage.Delegated, true)
+		equal(t, job.Inputs["context"], map[string]any{"title": []string{"A", "B"}[i]})
 		equal(t, job.Role.Model, "fixture")
 		equal(t, job.Role.Secrets, []string{"fixture"})
 		f.reply(job, slim.Result{Status: "success"})

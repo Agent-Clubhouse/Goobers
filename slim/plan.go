@@ -17,13 +17,14 @@ import (
 
 // Plan is the fully resolved, inspectable graph shared by both readers.
 type Plan struct {
-	Name, Start, Foreman string
-	Item                 string
-	Capacity             int
-	Trigger              *Trigger
-	Stages               []Stage
-	Roles                map[string]Role
-	Visits               int
+	Name, Start, Foreman, Reviewer string
+	Repositories                   []string
+	Item                           string
+	Capacity                       int
+	Trigger                        *Trigger
+	Stages                         []Stage
+	Roles                          map[string]Role
+	Visits                         int
 }
 
 // Role contains public instructions and the upper bound on delegated grants.
@@ -250,7 +251,7 @@ func (p Plan) checkStage(s Stage, add func(string, string)) {
 	if s.Publish != "" && (p.Item == "" || !slices.Contains(s.Needs.Grants, s.Publish) || !slices.Contains([]string{"push", "draft", "enqueue", "close"}, s.Publish)) {
 		add(n, "declare item and approved publication action")
 	}
-	if s.Attempts < 0 || s.Attempts > 100 || s.Delay < 0 || s.Timeout < 0 || p.Visits < 0 || p.Visits > 1000 {
+	if !p.validBounds(s) {
 		add(n, "invalid bounds")
 	}
 	if (s.Check != nil || s.Group != nil) && s.Failure == "" {
@@ -267,4 +268,8 @@ func (p Plan) checkStage(s Stage, add func(string, string)) {
 			add(n, err.Error())
 		}
 	}
+}
+
+func (p Plan) validBounds(s Stage) bool {
+	return s.Attempts >= 0 && s.Attempts <= 100 && s.InfraAttempts >= 0 && s.InfraAttempts <= 100 && s.Delay >= 0 && s.Timeout >= 0 && p.Visits >= 0 && p.Visits <= 1000 && p.Capacity >= 0
 }

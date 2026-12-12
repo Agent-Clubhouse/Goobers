@@ -13,11 +13,11 @@ type Item struct {
 	Eligible, Shared, RemoteHeld bool
 }
 
-func (db *state) authorized(r *Run, now time.Time) bool {
+func (s *state) authorized(r *Run, now time.Time) bool {
 	if r.Plan.Item == "" {
 		return true
 	}
-	v, ok := db.Claims[r.Plan.Item]
+	v, ok := s.Claims[r.Plan.Item]
 	return ok && v.Key == r.Key && v.Fence == r.Fence && v.Expiry.After(now)
 }
 
@@ -137,6 +137,9 @@ func (c *Controller) Publish(key string, peer Publisher) error {
 		observed, err := peer.Observe(r.ClaimKey)
 		if err != nil {
 			return err
+		}
+		if r.Plan.Reviewer != "" && r.Plan.Reviewer != observed.Reviewer {
+			return errors.New("wrong reviewer")
 		}
 		if err := observed.check(stage.Publish); err != nil {
 			return err

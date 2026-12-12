@@ -1,4 +1,6 @@
 """Run from the repository root after go build -o bin/slim ./slim/cmd."""
+import datetime
+import time
 import json
 import os
 from pathlib import Path
@@ -58,5 +60,40 @@ def demo():
         print(receipt, "east → controller killed → west → completed once")
 
 
+def worker_loss():
+    with tempfile.TemporaryDirectory() as root:
+        source = Path(root) / "probe.yaml"
+        source.write_text(probe.read_text().replace("      next: check", "      timeoutSeconds: 3\n      next: check"))
+        store = Path(root) / "store"
+        proc, url = start(source, store)
+        try:
+            # A test worker accepts the job and disappears before replying.
+            lost = post(url, "east", "pull")
+            post(url, "east", "confirm", Key="K", Token=lost["Token"])
+            deadline = datetime.datetime.fromisoformat(lost["Deadline"])
+        finally:
+            stop(proc)
+        proc, url = start(source, store)
+        try:
+            time.sleep(max(0, deadline.timestamp() - time.time()))
+            assert post(url, "west", "pull") is None  # Record expiry.
+            for _ in range(2):
+                subprocess.run([binary, "worker", url], check=True, timeout=10,
+                               env=dict(os.environ, SLIM_TOKEN=tokens["west"]))
+            try:
+                post(url, "east", "complete", Key="K", Token=lost["Token"], Result={"Status": "success"})
+            except urllib.error.HTTPError as err:
+                assert err.code == 409
+            else:
+                raise AssertionError("stale worker accepted")
+        finally:
+            stop(proc)
+        run = json.loads(subprocess.check_output([binary, "status", store, "K"]))
+        assert [e["Attempt"] for e in run["Events"] if e["Kind"] == "dispatch"] == [1, 2, 1]
+        assert run["Phase"] == "completed"
+        print(run["ID"], "lost worker → verified expiry → replay-safe retry → stale result refused")
+
+
 if __name__ == "__main__":
     demo()
+    worker_loss()

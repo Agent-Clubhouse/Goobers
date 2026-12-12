@@ -1459,6 +1459,12 @@
       "reason": "No Windows-specific seam identified; runs on the Linux unit shards only."
     },
     {
+      "package": "slim",
+      "coverage": "none",
+      "category": "not-selected",
+      "reason": "Experimental portable factory adapter runs on Linux. It uses the shared platform lock and durability packages and a POSIX result-file fixture."
+    },
+    {
       "package": "telemetryconnector/v1alpha1",
       "coverage": "none",
       "category": "not-selected",

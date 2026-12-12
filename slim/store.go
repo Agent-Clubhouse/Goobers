@@ -18,11 +18,12 @@ import (
 // Controller serializes transitions. Only durable snapshots can produce replies.
 // Keep a single controller per local disk. Workers never mount this directory.
 type Controller struct {
-	mu    sync.Mutex
-	owner *lock.Handle
-	root  string
-	now   func() time.Time
-	offer Resources
+	mu           sync.Mutex
+	owner        *lock.Handle
+	root         string
+	now          func() time.Time
+	offer        Resources
+	initializing bool
 }
 
 type state struct {
@@ -52,6 +53,12 @@ func Open(root string, offer Resources, clock func() time.Time) (*Controller, er
 		return nil, err
 	}
 	c := &Controller{owner: h, root: root, offer: offer, now: clock}
+	info, err := h.File().Stat()
+	if err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	c.initializing = info.Size() == 0
 	err = c.update(func(s *state) error {
 		for _, r := range s.Runs {
 			if r.Pin != r.Plan.ID() {
@@ -67,6 +74,13 @@ func Open(root string, offer Resources, clock func() time.Time) (*Controller, er
 		}
 		return nil
 	})
+	if err == nil && c.initializing {
+		_, err = h.File().WriteString("slim.v1")
+		if err == nil {
+			err = h.File().Sync()
+		}
+		c.initializing = false
+	}
 	if err != nil {
 		_ = c.Close()
 		return nil, err
@@ -104,7 +118,7 @@ func (c *Controller) update(f func(*state) error) error {
 		if s.Version != 1 {
 			return fmt.Errorf("unsupported journal version %d", s.Version)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) || !c.initializing {
 		return err
 	}
 	if _, e := os.Stat(filepath.Join(c.root, "migrating")); !errors.Is(e, os.ErrNotExist) {

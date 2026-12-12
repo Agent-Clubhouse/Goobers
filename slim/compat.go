@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 func (c *Controller) compat(w http.ResponseWriter, req *http.Request, who Peer) {
@@ -44,6 +45,10 @@ func (c *Controller) compat(w http.ResponseWriter, req *http.Request, who Peer) 
 	}
 	if req.Method != "GET" {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if strings.Contains(req.URL.Path, "/artifacts/") {
+		c.artifact(w, req)
 		return
 	}
 	var out any
@@ -99,4 +104,33 @@ func (r *Run) receipt() map[string]string {
 		}
 	}
 	return out
+}
+
+// A digest alone never authorizes access. Resolve it through this run's events.
+func (c *Controller) artifact(w http.ResponseWriter, req *http.Request) {
+	var data []byte
+	err := c.update(func(s *state) error {
+		for _, r := range s.Runs {
+			hash, ok := strings.CutPrefix(req.URL.Path, "/api/v1/runs/"+r.ID+"/artifacts/")
+			if !ok {
+				continue
+			}
+			for _, e := range r.Events {
+				for _, h := range e.Artifacts {
+					if hash == h {
+						var err error
+						data, err = c.blob(hash)
+						return err
+					}
+				}
+			}
+		}
+		return errors.New("unknown artifact")
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(data)
 }

@@ -167,11 +167,23 @@ func TestS06(t *testing.T) {
 	j := f.pull("hello")
 	equal(t, len(events(f.run(), "confirmed")), 0)
 	receipt := f.run().ID
+	state := func() map[string]string {
+		req := httptest.NewRequest("GET", "/api/v1/triggers/"+receipt, nil)
+		req.Header.Set("Authorization", "Bearer operator")
+		res := httptest.NewRecorder()
+		f.c.Handler([]slim.Peer{{Name: "operator", Token: "operator", Operator: true}}).ServeHTTP(res, req)
+		var got map[string]string
+		must(t, json.Unmarshal(res.Body.Bytes(), &got))
+		return got
+	}
+	equal(t, state()["state"], "dispatching")
+	equal(t, state()["runId"], "")
 	f.restart()
 	equal(t, f.submit("K").ID, receipt)
 	f.pull("")
 	equal(t, len(events(f.run(), "dispatch")), 1)
 	must(t, f.c.Confirm(j.Worker, j.Key, j.Token))
+	equal(t, state()["runId"], receipt)
 	f.reply(j, slim.Result{Status: "success"})
 	f.terminal("completed")
 	r := f.run()
@@ -198,10 +210,12 @@ func TestL02(t *testing.T) {
 	f.answer("hello", "blocked")
 	f.submit("pending")
 	before := f.run()
-	for _, fault := range []string{"", "future", "migration", "bytes"} {
+	for _, fault := range []string{"", "future", "migration", "bytes", "missing"} {
 		dir := t.TempDir()
 		must(t, os.CopyFS(dir, os.DirFS(f.dir)))
 		switch fault {
+		case "missing":
+			must(t, os.Rename(filepath.Join(dir, "state"), filepath.Join(dir, "moved")))
 		case "future":
 			path := filepath.Join(dir, "state")
 			b, err := os.ReadFile(path)
@@ -312,7 +326,23 @@ func TestC03(t *testing.T) {
 	cursor := len(f.run().Events)
 	send("/complete", "worker", data, 200)
 	send("/complete", "worker", data, 409)
-	send("/artifacts", "other", []byte(fmt.Sprintf(`{"Digest":"%x"}`, sha256.Sum256([]byte("abc")))), 401)
+	path := server.URL + "/api/v1/runs/" + f.run().ID + "/artifacts/" + fmt.Sprintf("%x", sha256.Sum256([]byte("abc")))
+	for _, actor := range []string{"other", "operator"} {
+		req, err := http.NewRequest("GET", path, nil)
+		must(t, err)
+		req.Header.Set("Authorization", "Bearer "+actor)
+		res, err := server.Client().Do(req)
+		must(t, err)
+		b, err := io.ReadAll(res.Body)
+		must(t, err)
+		must(t, res.Body.Close())
+		if actor == "other" {
+			equal(t, res.StatusCode, 401)
+		} else {
+			equal(t, res.StatusCode, 200)
+			equal(t, string(b), "abc")
+		}
+	}
 	j = f.pull("consumer")
 	equal(t, string(j.Blobs["data"]), "abc")
 	f.reply(j, slim.Result{Status: "success"})

@@ -83,6 +83,7 @@ func (f *fixture) pull(want string) *slim.Job {
 	}
 	if j == nil {
 		f.t.Fatalf("expected %s, got no job, history %v", want, f.run().Events)
+		return nil
 	}
 	equal(f.t, j.Stage.Name, want)
 	return j
@@ -353,6 +354,10 @@ func TestReplaySafeLoss(t *testing.T) {
 
 func revisions(t *testing.T) (string, string, string) { _, b, h1, h2 := repo(t); return b, h1, h2 }
 func repo(t *testing.T) (string, string, string, string) {
+	dir, commit := project(t)
+	return dir, commit("B"), commit("H1"), commit("H2")
+}
+func project(t *testing.T) (string, func(string) string) {
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		cmd := exec.Command("git", args...)
@@ -371,28 +376,36 @@ func repo(t *testing.T) (string, string, string, string) {
 		git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", name)
 		return git("rev-parse", "HEAD")
 	}
-	return dir, commit("B"), commit("H1"), commit("H2")
+	return dir, commit
 }
 
 func TestP06Recovery(t *testing.T) {
-	base, h1, _ := revisions(t)
 	for _, mode := range []string{"pass", "restart", "reject", "preparation"} {
 		p := graph(slim.Stage{Name: "maker", Next: "review"}, slim.Stage{Name: "review", Inputs: map[string]string{"head": "maker.head"}, Next: "check"}, slim.Stage{Name: "check", Inputs: map[string]string{"head": "maker.head"}})
 		if mode == "preparation" {
 			p.Start = "prepare"
 			p.Stages = append(p.Stages, slim.Stage{Name: "prepare", Next: "maker"})
 		}
+		_, commit := project(t)
+		base := commit("B")
+		var h1 string
+		p.Stages[0].Role = "maker"
+		p.Stages[1].Role = "reader"
+		p.Roles = map[string]slim.Role{"maker": {}, "reader": {}}
 		f := start(t, p)
 		if mode == "preparation" {
 			j := f.pull("prepare")
+			h1 = commit("H1")
 			must(t, f.c.Checkpoint(*j, base, h1))
 			f.reply(j, slim.Result{Status: "success"})
 		}
 		j := f.pull("maker")
 		if mode != "preparation" {
+			h1 = commit("H1")
 			must(t, f.c.Checkpoint(*j, base, h1))
 		}
-		f.reply(j, slim.Result{Status: "infra", Reason: "session lost"})
+		must(t, f.c.SessionLost(*j))
+		equal(t, len(events(f.run(), "lost")), 1)
 		if mode == "restart" {
 			f.restart()
 		}
@@ -422,19 +435,21 @@ func TestP06Recovery(t *testing.T) {
 func TestP07Infrastructure(t *testing.T) {
 	for _, tc := range []struct {
 		limit, delay int
-		reset        bool
-	}{{2, 2, false}, {3, 2, false}, {3, 10, true}} {
+		reset, rate  bool
+	}{{2, 2, false, false}, {3, 2, false, false}, {3, 10, true, true}, {3, 2, false, true}} {
 		f := start(t, graph(slim.Stage{Name: "check", Attempts: 3, InfraAttempts: tc.limit, Delay: 2 * time.Second}))
 		res := slim.Result{Status: "infra", Reason: "503"}
 		if tc.reset {
 			res.Reset = f.now.Add(8 * time.Second)
+		}
+		if tc.rate {
 			res.Reason = "github_rate_limited"
 		}
 		f.reply(f.pull("check"), res)
 		f.now = f.now.Add(time.Duration(tc.delay)*time.Second - time.Nanosecond)
 		f.pull("")
 		f.now = f.now.Add(time.Nanosecond)
-		if !tc.reset {
+		if !tc.rate {
 			f.reply(f.pull("check"), res)
 			if tc.limit == 2 {
 				f.pull("")

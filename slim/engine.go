@@ -108,6 +108,17 @@ func (r *Run) bindings(c *Controller, s Stage) (map[string]any, map[string][]byt
 			values[name] = v
 		}
 	}
+	if s.Delegated && r.Plan.Foreman != "" {
+		for i := len(r.Events) - 1; i >= 0; i-- {
+			prev := r.Events[i]
+			if prev.Kind == "result" {
+				if r.Plan.find(prev.Stage).Role == r.Plan.Foreman {
+					values["context"] = prev.Outputs
+				}
+				break
+			}
+		}
+	}
 	return values, blobs, nil
 }
 
@@ -155,11 +166,11 @@ func (g *Group) freeze(source *slot) ([]*Job, error) {
 
 func (r *Run) enter(now time.Time, s Stage, c *Controller) {
 	if r.Attempt == 0 {
-		r.Visits[s.Name]++
-		if r.Visits[s.Name] > max(1, r.Plan.Visits) {
+		if r.Visits[s.Name] >= max(1, r.Plan.Visits) {
 			r.finish(now, "escalated", "visit budget exhausted")
 			return
 		}
+		r.Visits[s.Name]++
 		r.emit(now, "visit", s.Name)
 	}
 	r.Attempt++
@@ -397,31 +408,9 @@ func (c *Controller) Complete(worker, key, token string, result Result) error {
 				return nil
 			}
 		}
-		e.Outputs = maps.Clone(result.Outputs)
-		out := map[string]any{}
-		maps.Copy(out, result.Outputs)
-		e.Artifacts = map[string]string{}
-		for name, b := range result.Artifacts {
-			if _, exists := out[name]; exists || len(b) > 1<<20 {
-				return errors.New("invalid artifact")
-			}
-			hash := digest(b)
-			if err := durability.WriteFileAtomic(filepath.Join(c.root, hash), b, 0600); err != nil {
-				return err
-			}
-			e.Artifacts[name] = hash
-			out[name] = map[string]any{"digest": hash}
+		if err := c.record(r, s, e, result); err != nil {
+			return err
 		}
-		r.Outputs[s.Name] = out
-		if r.Outputs[""] == nil {
-			r.Outputs[""] = map[string]any{}
-		}
-		last := r.Outputs[""]
-		for _, k := range s.Produces {
-			delete(last, k)
-		}
-		maps.Copy(last, out)
-		r.Status = result.Status
 		if len(s.Choices) > 0 && result.Status == "success" {
 			for _, edge := range s.Choices {
 				if edge.When == result.Choice {
@@ -560,11 +549,59 @@ func (result *Result) validate(s Stage) error {
 func (c *Controller) Checkpoint(j Job, base, head string) error {
 	return c.update(func(s *state) error {
 		r := s.lookup(j.Key)
-		if r == nil || r.live(j.Worker, j.Token, c.now()) == nil || len(head) != 40 || base == head {
+		if r == nil || !s.authorized(r, c.now()) || r.live(j.Worker, j.Token, c.now()) == nil || len(head) != 40 || base == head {
 			return errors.New("invalid checkpoint")
 		}
 		r.SavedHead = head
 		r.emit(c.now(), "checkpoint", head)
+		return nil
+	})
+}
+
+func (c *Controller) record(r *Run, s Stage, e *Event, result Result) error {
+	e.Outputs = maps.Clone(result.Outputs)
+	out := map[string]any{}
+	maps.Copy(out, result.Outputs)
+	e.Artifacts = map[string]string{}
+	for name, b := range result.Artifacts {
+		if _, exists := out[name]; exists || len(b) > 1<<20 {
+			return errors.New("invalid artifact")
+		}
+		hash := digest(b)
+		if err := durability.WriteFileAtomic(filepath.Join(c.root, hash), b, 0600); err != nil {
+			return err
+		}
+		e.Artifacts[name] = hash
+		out[name] = map[string]any{"digest": hash}
+	}
+	r.Outputs[s.Name] = out
+	if r.Outputs[""] == nil {
+		r.Outputs[""] = map[string]any{}
+	}
+	last := r.Outputs[""]
+	for _, k := range s.Produces {
+		delete(last, k)
+	}
+	maps.Copy(last, out)
+	r.Status = result.Status
+	return nil
+}
+
+// SessionLost is a positive failure signal from the trusted supervisor, not a
+// client timeout. Only report it when the identified worker has stopped.
+func (c *Controller) SessionLost(j Job) error {
+	return c.update(func(db *state) error {
+		r := db.lookup(j.Key)
+		now := c.now()
+		if r == nil || !db.authorized(r, now) {
+			return errors.New("inactive run")
+		}
+		live := r.live(j.Worker, j.Token, now)
+		if live == nil || live.Arm != "" || live.ChildState == "pending" {
+			return errors.New("cannot confirm loss")
+		}
+		r.emit(now, "lost", j.Worker)
+		r.retry(now, live.Stage, "session lost", true, time.Time{})
 		return nil
 	})
 }
