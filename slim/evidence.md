@@ -2,6 +2,8 @@
 
 Target [portable factory revision 38d4069c4](https://github.com/Agent-Clubhouse/Goobers/blob/38d4069c4/docs/engine-spec/README.md), baseline `eabec8486`. Reproduce with the [comparison commands](README.md#reproduce-the-comparison). The JSONL report names the exact candidate and distinguishes individual public API checks, retained CLI checks and unverified legacy comparisons. Every reported pass requires all of its listed checks. A skip, timeout or missing check cannot score a pass.
 
+**Infrastructure layer** covers sandboxing, hostile-code isolation and enforcement of network restrictions. The engine checks advertised worker capabilities for placement. No whole scenario in revision 38d4069c4 exclusively tests sandboxing. Mixed P10 and C02 still score their engine obligations and the report labels enforcement separately.
+
 ## Size and setup
 
 Measured on darwin/arm64 with Go 1.26.11. `measure.py` counts physical Go source lines (including generated Go, comments and blanks) in the project packages selected by `go list -deps` for each command, excluding tests and external module source. Modules count distinct external module paths in that same build. The two legacy columns overlap.
@@ -30,7 +32,7 @@ Each ID below maps to an external-package Go test with that suffix, except G01 w
 | P07 | Policy attempts at 0, 2 and 4 seconds. Infrastructure caps of 2 and 3, with reset and ordinary backoff controls. |
 | P08 | Two distinct candidates, two reviews and one check. A shared visit cap prevents a third edit. |
 | P09 | Concurrent keys and replay preserve identity. Actor and payload conflicts fail. |
-| P10 | Tool, grant, integrity and isolation preflight plus synthetic worker-local credential use. Resource enforcement is attested by the fake host. |
+| P10 | Tool, grant, integrity and placement checks plus synthetic worker-local credential use. Isolation enforcement belongs to the infrastructure layer. |
 | P11 | Duplicate cancellation and late completion yield a single cancellation and no successor. |
 | P12 | Equal projected routes on two inventories. Removal of count-reader blocks read. |
 | E01 | Claim, maker, independent review and test on a pinned head, then push and draft 31. Empty selection stops before maker. |
@@ -40,7 +42,7 @@ Each ID below maps to an external-package Go test with that suffix, except G01 w
 | E05 | Occurrence-specific human replies, conflicts, replay and unauthorized decisions. |
 | E06 | Two held assignments before a failure. Test all three settlement policies and ordered join. |
 | E07 | Selection and roster artifact slots, exact frozen result arrays, restart with z in flight, invalid and empty data. |
-| E08 | One trusted read-only callback, no parent token in the child, refusal of recursion and late reply after cancellation. No general child sandbox. |
+| E08 | One trusted read-only callback, no parent token in the child, refusal of recursion and late reply after cancellation. |
 | E09 | Exact issue selection on two provider doubles. Capability lists distinguish code from backlog authority. No live credential exchange. |
 | S01 | Good pin remains after bad reload. Queued runs use the old prompt and observe current revocation. |
 | S02 | Expire a 30-second claim at second 31, fence stale completion and release. Withheld remote proof prevents dispatch. |
@@ -51,7 +53,7 @@ Each ID below maps to an external-package Go test with that suffix, except G01 w
 | L01 | Exclusive local owner, re-openable receipt and retained status after pause. |
 | L02 | Restore a copied store. Refuse future version, missing state, interrupted migration marker or corrupt digest. |
 | C01 | Two sequential controller handles share one volume. Old-owner operations fail on both sides of dispatch. The process demo separately kills the owner. |
-| C02 | Placement refusal, same execution adoption at second 8, unchanged deadline at 10 and no unsafe retry. |
+| C02 | Placement refusal, same execution adoption at second 8, unchanged deadline at 10 and no unsafe retry. Network enforcement belongs to the infrastructure layer. |
 | C03 | Truncated request, complete retry, wrong identity, stale token, authorized digest and event cursor. |
 | C04 | Refuse retirement with a pending key. After drain, retire once and open a separate store with old history readable. Manual switch only. |
 | F01 | Scripted title A and B, inline and delegated jobs, inherited secret name, two human waits and recorded semantic choices. |
@@ -69,5 +71,5 @@ Each ID below maps to an external-package Go test with that suffix, except G01 w
 
 - The slim score covers the branch as a whole. G01 depends on the original CLI. G02–G06 and G08 combine retained CLI evidence with checks of the slim path. G07 exercises the new HTTP subset. Neither the legacy binary nor the whole repository shrank.
 - The separate stock comparison drives P01–P03, G01–G06 and the frozen G08 CLI fixture. For remaining IDs the report records unverified stock behavior. Existing unrelated unit tests do not establish those black-box results.
-- The advanced tests use controlled peers and the embedding API. They demonstrate decisions made from supplied evidence. They do not prove provider truthfulness, isolation of hostile code, high availability, cloud readiness for production or parity with an operational customer instance.
+- The advanced tests use controlled peers and the embedding API. They demonstrate decisions made from supplied evidence. They do not prove provider truthfulness, high availability, cloud readiness for production or parity with an operational customer instance.
 - There is no claim of migration safety, full v0.1 resource support, full Goobers compatibility or deployment qualification. Independent review and further changes would be needed before considering adoption.

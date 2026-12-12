@@ -65,7 +65,9 @@ def main():
         totals[result] += 1
         print(json.dumps(dict(id=case, result=result, checks=checks,
                               events={k: observed.get(k, []) for k in subset},
-                              legacy=old.get(case, "unverified"))))
+                              legacy=old.get(case, "unverified"),
+                              **({"sandbox_enforcement": "infrastructure layer"}
+                                 if case in {"P10", "C02"} else {}))))
     print(json.dumps(dict(total=len(cases), **totals)))
     return code or int(totals["pass"] != len(cases))
 
